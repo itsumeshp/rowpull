@@ -174,3 +174,53 @@ func TestNewSuggestions(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowLeftovers(t *testing.T) {
+	for text, want := range map[string]string{
+		`{"version": 1, "tables": {}, "columns": {"a": {"action": "keep", "allow_leftovers": true}}}`: "a rule cannot allow leftovers",
+		`{"version": 1, "tables": {"t": {"a": {"action": "hash", "allow_leftovers": true}}}}`:         "only allowed for keep",
+		`{"version": 1, "tables": {"t": {"a": {"action": "keep", "allow_leftovers": "yes"}}}}`:        "true or false",
+		`{"version": 1, "allow_leftovers": true, "tables": {}}`:                                       "unknown field",
+	} {
+		if _, err := Parse([]byte(text)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s\ngot %v, want %q", text, err, want)
+		}
+	}
+	p := parse(t, `{"version": 1, "tables": {"a": {"id": {"action": "keep", "allow_leftovers": true}}, "b": {"id": "keep"}}}`)
+	data, err := p.Format()
+	if err != nil || !parse(t, string(data)).Tables["a"]["id"].AllowLeftovers || fmt.Sprint(p.Leftovers()) != "[a.id]" {
+		t.Errorf("does not read back (%v):\n%s", err, data)
+	}
+	// A related column follows the decision, and never the exception.
+	a, b := newTable("a", column("id", "int", 0)), newTable("b", column("id", "int", 0), column("a_id", "int", 0))
+	Merge(newSchema([]*schema.Relation{relate(b, 1, a, 0)}, a, b), p)
+	if d, _ := p.Decision("b", "a_id"); d != (mask.Decision{Action: mask.Keep}) {
+		t.Errorf("got %+v", d)
+	}
+}
+
+func TestNameNextToContactData(t *testing.T) {
+	text := func(name string) schema.Column { return column(name, "varchar", 100) }
+	for _, tt := range []struct {
+		table string
+		other schema.Column
+		want  mask.Action
+	}{
+		{"signups", text("email"), mask.PersonName}, {"signups", text("phone_number"), mask.PersonName},
+		{"signups", column("mobile", "bigint", 0), mask.PersonName}, {"signups", column("date_of_birth", "date", 0), mask.PersonName},
+		{"companies", text("contact_email"), mask.PersonName}, // Not needed, but safe.
+		{"products", text("sku"), mask.Review}, {"categories", text("slug"), mask.Review}, {"roles", text("guard"), mask.Review},
+		{"templates", text("email_subject"), mask.Review}, {"plans", column("has_phone", "tinyint", 0), mask.Review},
+		{"plans", column("email_verified_at", "timestamp", 0), mask.Review},
+	} {
+		table := keyed(tt.table, text("name"), tt.other)
+		if got := suggest(schema.ColumnRef{Table: table, Col: 1}); got.Action != tt.want {
+			t.Errorf("%s with %s: got %s, want %s", tt.table, tt.other.Name, got.Action, tt.want)
+		}
+	}
+	s := newSchema(nil, keyed("signups", text("name"), text("email")), keyed("colors", text("name")), keyed("sizes", text("name")))
+	p := parse(t, `{"version": 1, "columns": {"name": "keep"}, "tables": {"signups": {"id": "keep", "email": "email"}, "colors": {"id": "keep"}, "sizes": {"id": "keep"}}}`)
+	if problems := check(t, s, p); len(problems) != 1 || !problems[0].Concerns("signups") {
+		t.Errorf("a keep rule must not cover it: %v", problems)
+	}
+}

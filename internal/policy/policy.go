@@ -103,6 +103,9 @@ func (p *Policy) readRules(value any) error {
 		if err != nil {
 			return fmt.Errorf("columns.%s: %w", r.name, err)
 		}
+		if d.AllowLeftovers {
+			return fmt.Errorf("columns.%s: a rule cannot allow leftovers, give the column its own entry in its table", r.name)
+		}
 		p.Columns[r.name] = d
 	}
 	return nil
@@ -164,6 +167,12 @@ func readDecision(value any) (mask.Decision, error) {
 				return d, errors.New(`"max_days" must be a whole number`)
 			}
 			d.MaxDays = days
+		case "allow_leftovers":
+			allow, ok := f.value.(bool)
+			if !ok {
+				return d, errors.New(`"allow_leftovers" must be true or false`)
+			}
+			d.AllowLeftovers = allow
 		default:
 			return d, fmt.Errorf("unknown field %q", f.name)
 		}
@@ -176,6 +185,9 @@ func readDecision(value any) (mask.Decision, error) {
 	}
 	if seen["max_days"] && d.Action != mask.DateShift {
 		return d, errors.New(`"max_days" is only allowed for date_shift`)
+	}
+	if seen["allow_leftovers"] && d.Action != mask.Keep {
+		return d, errors.New(`"allow_leftovers" is only allowed for keep`)
 	}
 	if d.Action == mask.DateShift && !seen["max_days"] {
 		d.MaxDays = mask.DefaultShiftDays
@@ -264,6 +276,12 @@ func (p *Policy) Format() ([]byte, error) {
 func writeDecision(b *bytes.Buffer, d mask.Decision) error {
 	b.WriteString(": ")
 	switch d.Action {
+	case mask.Keep:
+		if d.AllowLeftovers {
+			b.WriteString(`{"action": "keep", "allow_leftovers": true}`)
+			return nil
+		}
+		return quote(b, string(d.Action))
 	case mask.Fixed:
 		b.WriteString(`{"action": "fixed", "value": `)
 		if err := quote(b, d.Value); err != nil {

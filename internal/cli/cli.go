@@ -117,6 +117,24 @@ Policy file:
   'policy init' writes one review rule for a name that is undecided in several
   tables. 'policy check' prints how many columns each rule covers.
 
+  Leftover check: before anything is written, rowpull searches all values of the
+  output for originals of masked columns, also inside JSON. If a column holds one,
+  nothing is exported, and --dry-run fails as well. Mask that column too. If the
+  match is harmless, accept it for this one column, in "tables" only:
+    "slug": {"action": "keep", "allow_leftovers": true}
+  'policy check' lists the columns that do so.
+  - It finds whole values, in any case and with other punctuation. Phone numbers
+    are compared by digits, UUIDs with or without dashes and as 16 bytes.
+  - It does not look for single names, short text, numbers under 8 digits, dates
+    and encrypted values. They are equal by chance too often, or unreadable. The
+    export prints how many there were, --dry-run prints them for each column.
+  - It misses other spellings, parts of a value, and base64 or URL encoded text.
+    It does not replace your review.
+  It runs on your machine and sends nothing. It is off with --unsafe-no-mask.
+
+  A warning is printed for values that Laravel has encrypted. The application
+  fails when it decrypts a masked one, so use null.
+
   ROWPULL_MASK_KEY  Optional secret of at least 32 bytes. It makes masks equal
                     across runs. Without it every run uses a new random key.
                     Whoever has the key can test guesses against the masks.
@@ -394,12 +412,17 @@ func run(ctx context.Context, cfg config, stdout, stderr io.Writer) error {
 			return err
 		}
 	}
+	warnEncrypted(res, sc, pol, stderr)
 	if err := policy.Errors(open); err != nil {
 		return fmt.Errorf("the policy has no final decision for this slice, %d still open, nothing was exported:\n%w", len(open), err)
 	}
 	if pol != nil {
+		original := res
 		if res, err = plan.Apply(ctx, snap, masker, res); err != nil {
 			return fmt.Errorf("nothing was exported: %w", err)
+		}
+		if err := checkLeftovers(original, res, pol.Decisions(sc), cfg.dryRun, stdout, stderr); err != nil {
+			return err
 		}
 	}
 	// A value that cannot be written must stop the export before the first byte.

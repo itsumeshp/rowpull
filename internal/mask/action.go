@@ -58,6 +58,8 @@ type Decision struct {
 	Action  Action
 	Value   string // Fixed only.
 	MaxDays int    // DateShift only.
+	// AllowLeftovers accepts originals of masked columns in a kept column.
+	AllowLeftovers bool // Keep only.
 }
 
 // Masks reports whether the decision changes values.
