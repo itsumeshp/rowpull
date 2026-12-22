@@ -69,7 +69,7 @@ func runPolicy(ctx context.Context, cfg config, stdout, stderr io.Writer) error 
 	if err != nil {
 		return err
 	}
-	snap, sc, err := connect(ctx, cfg)
+	snap, sc, _, err := connect(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -87,6 +87,13 @@ func runPolicy(ctx context.Context, cfg config, stdout, stderr io.Writer) error 
 	problems, err := policy.Check(ctx, snap, sc, p)
 	if err != nil {
 		return fmt.Errorf("check policy: %w", err)
+	}
+	if cfg.command == "check" {
+		for _, c := range p.Coverage(sc) {
+			if _, err := fmt.Fprintln(stdout, c); err != nil {
+				return err
+			}
+		}
 	}
 	for _, problem := range problems {
 		if _, err := fmt.Fprintln(stdout, problem); err != nil {
@@ -107,7 +114,7 @@ func runPolicy(ctx context.Context, cfg config, stdout, stderr io.Writer) error 
 func initPolicy(path string, p *policy.Policy, sc *schema.Schema, created bool, stdout io.Writer) error {
 	added := policy.Merge(sc, p)
 	for _, a := range added {
-		if _, err := fmt.Fprintf(stdout, "added: %s.%s: %s\n", a.Table, a.Column, a.Decision.Action); err != nil {
+		if _, err := fmt.Fprintf(stdout, "added: %s\n", a); err != nil {
 			return err
 		}
 	}

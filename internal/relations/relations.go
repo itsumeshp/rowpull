@@ -14,8 +14,16 @@ import (
 
 // Config is the content of the relations file.
 type Config struct {
-	ForeignKeys []ForeignKey  `json:"foreign_keys"`
-	Polymorphic []Polymorphic `json:"polymorphic"`
+	ForeignKeys []ForeignKey  `json:"foreign_keys,omitempty"`
+	Polymorphic []Polymorphic `json:"polymorphic,omitempty"`
+	Ignore      []Ignore      `json:"ignore,omitempty"`
+}
+
+// Ignore lists columns that look like relations, but that somebody has reviewed
+// and that are none, such as the id of a customer at a payment provider.
+type Ignore struct {
+	Table   string   `json:"table"`
+	Columns []string `json:"columns"`
 }
 
 // ForeignKey is a plain reference between tables.
@@ -66,7 +74,40 @@ func (c Config) Apply(s *schema.Schema) error {
 			return fmt.Errorf("polymorphic[%d]: %w", i, err)
 		}
 	}
+	used := usedColumns(s)
+	for i, ig := range c.Ignore {
+		t, cols, err := columns(s, ig.Table, ig.Columns)
+		if err != nil {
+			return fmt.Errorf("ignore[%d]: %w", i, err)
+		}
+		for _, col := range cols {
+			if ref := (schema.ColumnRef{Table: t, Col: col}); used[ref] {
+				return fmt.Errorf("ignore[%d]: %s is part of a relation, so it cannot be ignored", i, ref)
+			}
+		}
+	}
 	return nil
+}
+
+// usedColumns returns the columns that some relation explains.
+func usedColumns(s *schema.Schema) map[schema.ColumnRef]bool {
+	used := map[schema.ColumnRef]bool{}
+	for _, r := range s.Relations {
+		for _, c := range r.ChildCols {
+			used[schema.ColumnRef{Table: r.Child, Col: c}] = true
+		}
+	}
+	for _, m := range s.Morphs {
+		used[schema.ColumnRef{Table: m.Table, Col: m.TypeCol}] = true
+	}
+	for _, t := range s.Tables {
+		for _, u := range t.Unfollowable {
+			for _, c := range u.Cols {
+				used[schema.ColumnRef{Table: t, Col: c}] = true
+			}
+		}
+	}
+	return used
 }
 
 func applyForeignKey(s *schema.Schema, fk ForeignKey) error {
