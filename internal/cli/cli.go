@@ -114,6 +114,17 @@ Load the result into an empty copy of the schema:
   rowpull --policy policy.json --out slice.sql orders:48213
   mysql my_empty_copy < slice.sql
 
+What the source server sees:
+  Statements can end up in the general or slow query log of the server. rowpull
+  never sends original values of masked columns in order to mask or check them.
+  Three kinds of original values are still sent:
+  - The seed, as you typed it.
+  - Keys. Rows are looked up by the values of columns that a relation uses, on
+    both sides, also if the policy masks these columns.
+  - Kept columns that share one CHECK constraint, generated column or indexed
+    expression with a masked column. MySQL needs both to check the masked row.
+  Masked values are sent for these checks and for unique indexes.
+
 The source is only read, in one consistent snapshot. Status and warnings go to
 stderr. Masked output is pseudonymised, not anonymous: kept columns, dates and
 the links between rows can still identify people.
@@ -277,6 +288,7 @@ func run(ctx context.Context, cfg config, stdout, stderr io.Writer) error {
 	defer func() { _ = snap.Close() }()
 
 	var open []policy.Problem
+	var plan *mask.Plan
 	if pol != nil {
 		problems, err := policy.Check(ctx, snap, sc, pol)
 		if err != nil {
@@ -293,6 +305,7 @@ func run(ctx context.Context, cfg config, stdout, stderr io.Writer) error {
 		if err := policy.Errors(broken); err != nil {
 			return fmt.Errorf("policy %s does not match the schema, nothing was exported:\n%w", cfg.policy, err)
 		}
+		plan = mask.NewPlan(sc, pol.Decisions(sc)) // Before the first row is read.
 	}
 	table, ok := sc.Table(cfg.seed.Table)
 	if !ok {
@@ -335,7 +348,7 @@ func run(ctx context.Context, cfg config, stdout, stderr io.Writer) error {
 		return fmt.Errorf("the policy has no final decision for %d column(s) of this slice, nothing was exported:\n%w", len(open), err)
 	}
 	if pol != nil {
-		if res, err = mask.Apply(ctx, snap, masker, sc, pol.Decisions(sc), res); err != nil {
+		if res, err = plan.Apply(ctx, snap, masker, res); err != nil {
 			return fmt.Errorf("nothing was exported: %w", err)
 		}
 	}

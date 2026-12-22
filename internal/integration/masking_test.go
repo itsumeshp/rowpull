@@ -74,6 +74,8 @@ func forms(value string) []string {
 	inJSON, _ := json.Marshal(value)
 	out := []string{value, h, strings.ToUpper(h), strings.Trim(string(inJSON), `"`),
 		strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\n", `\n`, "\r", `\r`, "\x00", `\0`, "\x1a", `\Z`).Replace(value),
+		// The form of mysql_real_escape_string, which the general log uses.
+		strings.NewReplacer(`\`, `\\`, `'`, `\'`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\x00", `\0`, "\x1a", `\Z`).Replace(value),
 		strings.ReplaceAll(value, `'`, `''`)}
 	for _, word := range strings.Fields(value) {
 		if len(word) >= 12 {
