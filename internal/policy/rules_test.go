@@ -167,7 +167,7 @@ func TestNewSuggestions(t *testing.T) {
 	p := New()
 	Merge(s, p)
 	for name, want := range map[string]mask.Action{
-		"uuid": mask.Hash, "number_of_views": mask.Keep, "number_of_people": mask.Review, "phone_number": mask.Phone,
+		"uuid": mask.UUID, "number_of_views": mask.Keep, "number_of_people": mask.Review, "phone_number": mask.Phone,
 	} {
 		if d, _ := p.Decision("t", name); d.Action != want {
 			t.Errorf("%s: got %s, want %s", name, d.Action, want)

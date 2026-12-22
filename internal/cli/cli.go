@@ -38,6 +38,7 @@ Usage:
   rowpull policy check --policy FILE   fail unless every column is decided (for CI)
   rowpull relations suggest            list relations that nothing declares, and
                                        print a draft of a relations file
+  rowpull --version                    print the version
 
 Seed:
   orders:48213                      table with a one column key
@@ -90,6 +91,11 @@ Policy file:
   street_address  a number and an invented street
   redact          [redacted], {} for JSON, no bytes for BLOB
   hash            opaque text, number or bytes that fit the column
+  uuid            a valid UUID (version 4), for text of 32 or more characters and
+                  for 16 bytes. Dashes and upper case stay as in the original.
+                  Any other non-empty value also becomes a UUID, so a broken
+                  UUID or a ULID does not stay one. For a ULID column use hash,
+                  the result is opaque text and not a valid ULID.
   null            NULL
   fixed           the given value (binary as 0x...)
   date_shift      moved by 1 to max_days days, the time of day as well. Each date
@@ -97,8 +103,8 @@ Policy file:
 
   Equal values get equal masks within one run. NULL and empty text stay as they
   are. Columns tied together by keys or by the relations file need the same
-  decision: keep, hash, email or phone. Pass the same --relations file to every
-  command. 'policy init' never changes an existing entry.
+  decision: keep, hash, uuid, email or phone. Pass the same --relations file to
+  every command. 'policy init' never changes an existing entry.
 
   "columns" is optional. It holds rules: one decision for a column name in every
   table that is listed under "tables".

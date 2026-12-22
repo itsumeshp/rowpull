@@ -23,7 +23,9 @@ In the test shop, one order out of about 5,000 becomes 40 rows from 16 tables. T
 
 ## Install
 
-Needs Go 1.23.4 or newer.
+Download a file for Linux, macOS or Windows from the [releases page](https://github.com/itsumeshp/rowpull/releases) and unpack it. `checksums.txt` lets you verify the download.
+
+Or build it with Go 1.23.4 or newer:
 
 ```bash
 go install github.com/itsumeshp/rowpull/cmd/rowpull@latest

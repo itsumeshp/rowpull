@@ -220,6 +220,8 @@ func suggest(ref schema.ColumnRef) mask.Decision {
 		tries = []mask.Action{mask.Redact, mask.Hash}
 	case "identifier":
 		tries = []mask.Action{mask.Hash}
+	case "uuid":
+		tries = []mask.Action{mask.UUID, mask.Hash}
 	}
 	for _, a := range tries {
 		d := mask.Decision{Action: a}
@@ -241,7 +243,7 @@ func suggest(ref schema.ColumnRef) mask.Decision {
 func worthHashing(topic string, c schema.Column) bool {
 	switch c.Kind {
 	case schema.KindInt, schema.KindDecimal, schema.KindBit:
-		return (topic == "phone" || topic == "identifier") && slices.Contains([]string{"int", "bigint", "decimal"}, c.DataType)
+		return (topic == "phone" || topic == "identifier" || topic == "uuid") && slices.Contains([]string{"int", "bigint", "decimal"}, c.DataType)
 	}
 	return c.Length >= 8
 }
@@ -309,8 +311,13 @@ func topicOf(ref schema.ColumnRef) string {
 		}
 	}
 	// It holds nothing secret, but it is made to find one row, also from outside.
-	if len(words) == 1 && slices.Contains([]string{"uuid", "guid", "ulid"}, words[0]) {
-		return "identifier"
+	if len(words) == 1 {
+		switch words[0] {
+		case "uuid", "guid":
+			return "uuid"
+		case "ulid":
+			return "identifier" // A UUID is no ULID, so it would be as wrong as a hash.
+		}
 	}
 	if len(words) == 1 && words[0] == "name" {
 		table := schema.Words(ref.Table.Name)
