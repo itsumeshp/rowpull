@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -58,6 +57,8 @@ type TableRows struct {
 	Table   *schema.Table
 	Rows    []schema.Row
 	Reasons []Reason
+	// Expanded is set when children of at least one of the rows were looked up.
+	Expanded bool
 }
 
 // Truncation reports a relation where the child limit cut rows off.
@@ -122,6 +123,8 @@ type walker struct {
 	cut     map[*schema.Relation]int
 	unknown map[*schema.Morph]map[string]int
 	stopped int
+	// expanded holds the tables whose rows had their children looked up.
+	expanded map[*schema.Table]bool
 }
 
 // Collect builds the slice for one seed row.
@@ -136,6 +139,8 @@ func Collect(ctx context.Context, s *schema.Schema, f Fetcher, seed *schema.Tabl
 		missing: map[*schema.Relation]int{},
 		cut:     map[*schema.Relation]int{},
 		unknown: map[*schema.Morph]map[string]int{},
+
+		expanded: map[*schema.Table]bool{},
 	}
 	found, err := w.lookup(ctx, Query{Table: seed, Cols: seed.Key, Keys: [][]schema.Value{key}})
 	if err != nil {
@@ -220,6 +225,9 @@ func (w *walker) walkDown(ctx context.Context, frontier []*node) error {
 	for level := 0; level < w.opts.Depth && len(frontier) > 0; level++ {
 		var next []*node
 		groups := byTable(frontier)
+		for t := range groups {
+			w.expanded[t] = true
+		}
 		for _, rel := range w.schema.Relations {
 			var keys [][]schema.Value
 			for _, n := range groups[rel.Parent] {
@@ -370,7 +378,7 @@ func (w *walker) result() *Result {
 		if len(nodes) == 0 {
 			continue
 		}
-		tr := TableRows{Table: t}
+		tr := TableRows{Table: t, Expanded: w.expanded[t]}
 		counts := map[string]int{}
 		for _, n := range nodes {
 			tr.Rows = append(tr.Rows, n.row)
@@ -439,12 +447,10 @@ func (w *walker) warnings(res *Result) []string {
 	return out
 }
 
-var typeName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_\\.:/-]{0,189}$`)
-
 // showType prints a type value only if it looks like a class or alias name, so
 // a wrong type_column cannot leak real data into the logs.
 func showType(value string) string {
-	if typeName.MatchString(value) {
+	if schema.LooksLikeTypeName(value) {
 		return "'" + value + "'"
 	}
 	return "(value hidden, it does not look like a type name)"

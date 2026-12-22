@@ -1,0 +1,264 @@
+package cli
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/itsumeshp/rowpull/internal/relations"
+	"github.com/itsumeshp/rowpull/internal/schema"
+	"github.com/itsumeshp/rowpull/internal/slice"
+	"github.com/itsumeshp/rowpull/internal/source"
+)
+
+// shownGuesses is the number of undeclared relations that an export names.
+const shownGuesses = 5
+
+// An export reads type columns only to warn, so it does not spend long on it.
+const (
+	exportQueryTime  = time.Second
+	exportTotalTime  = 3 * time.Second
+	suggestQueryTime = 10 * time.Second
+	suggestTotalTime = 5 * time.Minute
+)
+
+func parseRelationsArgs(args []string, getenv func(string) string) (config, error) {
+	cfg := config{command: "suggest"}
+	flags := flag.NewFlagSet("rowpull relations", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.Usage = func() {}
+	flags.StringVar(&cfg.dsn, "dsn", "", "")
+	flags.StringVar(&cfg.relations, "relations", "", "")
+	command := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		command, args = args[0], args[1:]
+	}
+	if err := flags.Parse(args); err != nil {
+		return cfg, err
+	}
+	if command != "suggest" || flags.NArg() > 0 {
+		return cfg, errors.New("use 'rowpull relations suggest [--relations FILE]'")
+	}
+	if cfg.dsn == "" {
+		cfg.dsn = getenv("ROWPULL_DSN")
+	}
+	if cfg.dsn == "" {
+		return cfg, errNoSource
+	}
+	return cfg, nil
+}
+
+// typeReader reads the values of type columns within a time budget. Without the
+// values fewer relations are recognised, so skipped columns are reported.
+type typeReader struct {
+	ctx      context.Context
+	snap     *source.Snapshot
+	perQuery time.Duration
+	deadline time.Time
+	cache    map[schema.ColumnRef][]string
+	skipped  []string
+	err      error
+}
+
+func newTypeReader(ctx context.Context, snap *source.Snapshot, perQuery, total time.Duration) *typeReader {
+	return &typeReader{ctx: ctx, snap: snap, perQuery: perQuery, deadline: time.Now().Add(total), cache: map[schema.ColumnRef][]string{}}
+}
+
+func (r *typeReader) values(t *schema.Table, col int) []string {
+	ref := schema.ColumnRef{Table: t, Col: col}
+	if v, ok := r.cache[ref]; ok || r.err != nil {
+		return v
+	}
+	r.cache[ref] = nil
+	left := min(r.perQuery, time.Until(r.deadline))
+	if left <= 0 {
+		r.skipped = append(r.skipped, ref.String())
+		return nil
+	}
+	v, err := r.snap.Distinct(r.ctx, t, col, relations.MaxTypes+1, left)
+	switch {
+	case errors.Is(err, source.ErrTooSlow):
+		r.skipped = append(r.skipped, ref.String())
+	case err != nil:
+		r.err = fmt.Errorf("read the types in %s: %w", ref, err)
+	}
+	r.cache[ref] = v
+	return v
+}
+
+// detect runs relations.Detect with values from the source.
+func (r *typeReader) detect(sc *schema.Schema, rel relations.Config, stderr io.Writer) ([]relations.Finding, error) {
+	found := relations.Detect(sc, rel, r.values)
+	if r.err != nil {
+		return nil, r.err
+	}
+	if len(r.skipped) > 0 {
+		logf(stderr, "note: reading the types in %s took too long, so some relations may not be recognised", strings.Join(r.skipped, ", "))
+	}
+	return found, nil
+}
+
+// undeclared returns the findings that can make this slice incomplete, the most
+// relevant first: a collected row that refers to something, then tables that
+// seem to refer to collected rows.
+func undeclared(found []relations.Finding, res *slice.Result) []relations.Finding {
+	tables := map[*schema.Table]slice.TableRows{}
+	for _, t := range res.Tables {
+		tables[t.Table] = t
+	}
+	rank := func(f relations.Finding) int {
+		if t, ok := tables[f.Child]; ok {
+			if slices.ContainsFunc(t.Rows, func(r schema.Row) bool { return r[f.Cols[0]].Valid }) {
+				return 0
+			}
+			return 2
+		}
+		// Children of rows that are only there as a parent are never collected,
+		// so nothing is missing because of them.
+		if slices.ContainsFunc(f.Targets, func(t relations.Target) bool { return tables[t.Table].Expanded }) {
+			return 1
+		}
+		return -1
+	}
+	var out []relations.Finding
+	for _, f := range found {
+		if f.Undeclared() && rank(f) >= 0 {
+			out = append(out, f)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b relations.Finding) int {
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(a.Status, b.Status))
+	})
+	return out
+}
+
+// warnUndeclared tells the user that the slice may be incomplete. With strict it
+// returns an error instead of only a warning.
+func warnUndeclared(ctx context.Context, snap *source.Snapshot, sc *schema.Schema, rel relations.Config, res *slice.Result, strict bool, stderr io.Writer) error {
+	found, err := newTypeReader(ctx, snap, exportQueryTime, exportTotalTime).detect(sc, rel, stderr)
+	if err != nil {
+		return err
+	}
+	open := undeclared(found, res)
+	if len(open) == 0 {
+		return nil
+	}
+	logf(stderr, "warning: this slice may be INCOMPLETE. %d column(s) look like relations that nothing declares, and they were not followed:", len(open))
+	for _, f := range open[:min(shownGuesses, len(open))] {
+		logf(stderr, "  %s", f)
+	}
+	if more := len(open) - shownGuesses; more > 0 {
+		logf(stderr, "  and %d more", more)
+	}
+	logf(stderr, "run 'rowpull relations suggest' for the full list, then declare or ignore each of them in the relations file")
+	if strict {
+		return fmt.Errorf("--strict-relations: %d possible relation(s) of this slice are neither declared nor ignored, nothing was exported", len(open))
+	}
+	return nil
+}
+
+// runSuggest prints the list to stderr and the draft to stdout, so that the draft
+// can be sent to a file.
+func runSuggest(ctx context.Context, cfg config, stdout, stderr io.Writer) error {
+	snap, sc, rel, err := connect(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = snap.Close() }() // Read-only, nothing can be lost.
+	// A column that the user cannot read would be missing without any sign.
+	if err := snap.CheckReadable(ctx, sc); err != nil {
+		return err
+	}
+	reader := newTypeReader(ctx, snap, suggestQueryTime, suggestTotalTime)
+	found, err := reader.detect(sc, rel, stderr)
+	if err != nil {
+		return err
+	}
+	for i := range found {
+		if err := weigh(ctx, snap, &found[i], reader.deadline); err != nil {
+			return err
+		}
+	}
+	for _, group := range []struct {
+		title string
+		in    []relations.Status
+	}{
+		{"In the draft below. These are guesses, check each one:", []relations.Status{relations.Clear, relations.Likely}},
+		{"Not in the draft, you have to decide. Declare or ignore each one:", []relations.Status{relations.Doubtful, relations.Ambiguous, relations.Unknown}},
+		{"No table fits. Many of these are ids of other systems. No export warns about them:", []relations.Status{relations.NoTarget}},
+	} {
+		lines := describeFindings(found, group.in)
+		if len(lines) == 0 {
+			continue
+		}
+		if _, err := fmt.Fprintf(stderr, "%s\n%s\n", group.title, strings.Join(lines, "")); err != nil {
+			return err
+		}
+	}
+	open := 0
+	for _, f := range found {
+		if f.Undeclared() {
+			open++
+		}
+	}
+	logf(stderr, "%d possible relation(s) are neither declared nor ignored", open)
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(rel.Draft(found))
+}
+
+func describeFindings(found []relations.Finding, statuses []relations.Status) []string {
+	var lines []string
+	for _, f := range found {
+		if !slices.Contains(statuses, f.Status) {
+			continue
+		}
+		line := "  " + f.String() + "  [" + f.Status.String()
+		if f.Note != "" {
+			line += ": " + f.Note
+		}
+		line += "]\n"
+		if len(f.Unmapped) > 0 {
+			line += "      types without a table: " + strings.Join(f.Unmapped, ", ") + "\n"
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// weigh compares a guess with the data.
+func weigh(ctx context.Context, snap *source.Snapshot, f *relations.Finding, deadline time.Time) error {
+	evidence := make([]relations.Evidence, len(f.Targets))
+	for i, to := range f.Targets {
+		ref := source.Reference{Child: f.Child, ChildCols: f.Cols[:len(to.Cols)], Parent: to.Table, ParentCols: to.Cols}
+		if f.Types != nil {
+			ref.TypeCol = f.Cols[1]
+			for value, t := range f.Types {
+				if t == to.Table {
+					ref.TypeValues = append(ref.TypeValues, value)
+				}
+			}
+		}
+		left := min(suggestQueryTime, time.Until(deadline))
+		if left <= 0 {
+			break
+		}
+		var err error
+		evidence[i].Found, evidence[i].Checked, err = snap.Sample(ctx, ref, left)
+		if err != nil && !errors.Is(err, source.ErrTooSlow) {
+			return fmt.Errorf("check %s: %w", f, err)
+		}
+	}
+	if len(f.Targets) > 0 {
+		f.Weigh(evidence)
+	}
+	return nil
+}

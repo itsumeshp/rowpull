@@ -30,11 +30,21 @@ type Problem struct {
 	Table  string
 	Column string // Empty when the whole table is concerned.
 	Detail string
+	// Tables lists the tables of a rule. Table is empty then.
+	Tables []string
+}
+
+// Concerns reports whether the problem is about a table.
+func (p Problem) Concerns(table string) bool {
+	return p.Table == table || slices.Contains(p.Tables, table)
 }
 
 func (p Problem) String() string {
 	where := p.Table
-	if p.Column != "" {
+	switch {
+	case p.Table == "":
+		where = "rule " + p.Column
+	case p.Column != "":
 		where += "." + p.Column
 	}
 	return fmt.Sprintf("%s: %s: %s", p.Kind, where, p.Detail)
@@ -49,7 +59,7 @@ func (p Problem) Open() bool { return p.Kind == Missing || p.Kind == Undecided }
 func Check(ctx context.Context, ev mask.Evaluator, s *schema.Schema, p *Policy) ([]Problem, error) {
 	var out []Problem
 	report := func(kind ProblemKind, table, column, detail string) {
-		out = append(out, Problem{kind, table, column, detail})
+		out = append(out, Problem{Kind: kind, Table: table, Column: column, Detail: detail})
 	}
 	for _, table := range sortedKeys(p.Tables) {
 		t, ok := s.Tables[table]
@@ -63,15 +73,37 @@ func Check(ctx context.Context, ev mask.Evaluator, s *schema.Schema, p *Policy) 
 			}
 		}
 	}
-	decisions := p.Decisions(s)
+	exists := map[string]bool{}
+	for _, t := range s.Tables {
+		for _, c := range t.Columns {
+			exists[c.Name] = true
+		}
+	}
+	for _, column := range sortedKeys(p.Columns) {
+		if !exists[column] {
+			report(Stale, "", column, "no table has this column, remove the rule")
+		}
+	}
+	resolved := p.resolve(s)
+	decisions := decisionsOf(resolved)
+	waiting := map[string][]string{} // Tables that wait for the decision of a rule.
 	for _, table := range s.TableNames() {
 		t := s.Tables[table]
+		_, listed := p.Tables[table]
 		for i, c := range t.Columns {
-			d, ok := p.Decision(table, c.Name)
+			o := resolved[schema.ColumnRef{Table: t, Col: i}]
+			d := o.decision
 			switch {
-			case !ok && c.Generated:
-			case !ok:
+			case !o.decided && c.Generated:
+			case o.refused != "":
+				report(Missing, table, c.Name, fmt.Sprintf("the rule %s=%s does not cover it, because %s; give the column its own entry",
+					c.Name, p.Columns[c.Name].Action, o.refused))
+			case !o.decided && !listed && p.hasRule(c.Name):
+				report(Missing, table, c.Name, "the table is new and rules do not reach it yet, run 'rowpull policy init' and review it")
+			case !o.decided:
 				report(Missing, table, c.Name, "no entry, run 'rowpull policy init' and review it")
+			case d.Action == mask.Review && o.rule:
+				waiting[c.Name] = append(waiting[c.Name], table)
 			case d.Action == mask.Review:
 				report(Undecided, table, c.Name, "choose keep or a mask")
 			default:
@@ -84,6 +116,10 @@ func Check(ctx context.Context, ev mask.Evaluator, s *schema.Schema, p *Policy) 
 				}
 			}
 		}
+	}
+	for column, tables := range waiting {
+		out = append(out, Problem{Kind: Undecided, Column: column, Tables: tables,
+			Detail: fmt.Sprintf("choose keep or a mask, once for %d column(s) in %s", len(tables), someTables(tables))})
 	}
 	for _, m := range s.Morphs {
 		ref := schema.ColumnRef{Table: m.Table, Col: m.TypeCol}
@@ -102,17 +138,23 @@ func Check(ctx context.Context, ev mask.Evaluator, s *schema.Schema, p *Policy) 
 	return out, nil
 }
 
-// Decisions returns the entries that belong to an existing column.
-func (p *Policy) Decisions(s *schema.Schema) mask.Decisions {
+// Decisions returns the decision for every existing column that has one, from an
+// entry or from a rule. Columns that a rule must not cover are left out.
+func (p *Policy) Decisions(s *schema.Schema) mask.Decisions { return decisionsOf(p.resolve(s)) }
+
+func decisionsOf(resolved map[schema.ColumnRef]outcome) mask.Decisions {
 	out := mask.Decisions{}
-	for name, t := range s.Tables {
-		for i, c := range t.Columns {
-			if d, ok := p.Decision(name, c.Name); ok {
-				out[schema.ColumnRef{Table: t, Col: i}] = d
-			}
+	for ref, o := range resolved {
+		if o.decided {
+			out[ref] = o.decision
 		}
 	}
 	return out
+}
+
+func (p *Policy) hasRule(column string) bool {
+	_, ok := p.Columns[column]
+	return ok
 }
 
 // distinctGroups returns every group of related columns once, in a fixed order.

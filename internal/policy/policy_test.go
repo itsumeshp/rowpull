@@ -183,7 +183,8 @@ func TestMergeKeepsDecisions(t *testing.T) {
 	before := maps.Clone(p.Tables["users"])
 	added := Merge(s, p)
 	if fmt.Sprint(added) != fmt.Sprint([]Added{
-		{"users", "id", mask.Decision{Action: mask.Keep}}, {"users", "fresh", mask.Decision{Action: mask.Review}},
+		{Table: "users", Column: "id", Decision: mask.Decision{Action: mask.Keep}},
+		{Table: "users", Column: "fresh", Decision: mask.Decision{Action: mask.Review}},
 	}) {
 		t.Errorf("added %v", added)
 	}

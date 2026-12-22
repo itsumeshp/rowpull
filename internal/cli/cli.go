@@ -36,6 +36,8 @@ Usage:
   rowpull [flags] <seed>               export one row and what belongs to it
   rowpull policy init --policy FILE    add undecided columns to a policy file
   rowpull policy check --policy FILE   fail unless every column is decided (for CI)
+  rowpull relations suggest            list relations that nothing declares, and
+                                       print a draft of a relations file
 
 Seed:
   orders:48213                      table with a one column key
@@ -60,11 +62,16 @@ Flags:
   --depth int          Levels of children to follow, 0 for none (default 2)
   --max-children int   Most children per relation for each parent row (default 100)
   --relations string   JSON file with relations that have no foreign key
+  --strict-relations   Fail instead of warn when a column of the slice, or a column
+                       that seems to refer to it, looks like an undeclared relation
   --help               Show this help
 
 Policy file:
   {
     "version": 1,
+    "columns": {
+      "created_at": "keep"
+    },
     "tables": {
       "users": {
         "id": "keep",
@@ -93,6 +100,17 @@ Policy file:
   decision: keep, hash, email or phone. Pass the same --relations file to every
   command. 'policy init' never changes an existing entry.
 
+  "columns" is optional. It holds rules: one decision for a column name in every
+  table that is listed under "tables".
+  - The entry of a table always wins.
+  - A keep rule does not cover a column that 'policy init' would mask, or whose
+    type differs from the others. Such a column needs its own entry.
+  - A new table is not covered. It blocks until 'policy init' has listed it. init
+    then prints which of its columns the rules decide. Check them.
+  - A new column in a listed table is covered at once if it fits a rule.
+  'policy init' writes one review rule for a name that is undecided in several
+  tables. 'policy check' prints how many columns each rule covers.
+
   ROWPULL_MASK_KEY  Optional secret of at least 32 bytes. It makes masks equal
                     across runs. Without it every run uses a new random key.
                     Whoever has the key can test guesses against the masks.
@@ -107,8 +125,21 @@ Relations file:
       {"table": "comments", "type_column": "commentable_type",
        "id_column": "commentable_id",
        "types": {"App\\Models\\Order": "orders"}}
+    ],
+    "ignore": [
+      {"table": "users", "columns": ["legacy_id"]}
     ]
   }
+
+  An export warns about columns that look like relations, such as user_id or
+  created_by, but are neither declared nor ignored. It is a guess from names and
+  is never followed. "ignore" marks columns that were reviewed and are no
+  relations. To get a draft, then edit it:
+    rowpull relations suggest > draft.json
+    rowpull relations suggest --relations relations.json > draft.json
+  The list goes to stderr. The draft contains the given file, so write it to
+  another file than the one that is read. Type names are read from the data and
+  printed only if they look like class or alias names.
 
 Load the result into an empty copy of the schema:
   rowpull --policy policy.json --out slice.sql orders:48213
@@ -132,7 +163,7 @@ Exit codes: 0 success, 1 failure, 2 wrong usage.
 `
 
 type config struct {
-	command   string // Empty for an export, or "init" or "check".
+	command   string // Empty for an export, or "init", "check" or "suggest".
 	policy    string
 	unsafe    bool
 	maskKey   string
@@ -140,6 +171,7 @@ type config struct {
 	out       string
 	dryRun    bool
 	relations string
+	strict    bool // Undeclared relations are an error.
 	seed      seed.Seed
 	opts      slice.Options
 }
@@ -159,7 +191,11 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return ExitUsage
 	}
 	do := run
-	if cfg.command != "" {
+	switch cfg.command {
+	case "":
+	case "suggest":
+		do = runSuggest
+	default:
 		do = runPolicy
 	}
 	if err := do(ctx, cfg, stdout, stderr); err != nil {
@@ -178,6 +214,9 @@ func parseArgs(args []string, getenv func(string) string) (config, error) {
 	if len(args) > 0 && args[0] == "policy" {
 		return parsePolicyArgs(args[1:], getenv)
 	}
+	if len(args) > 0 && args[0] == "relations" {
+		return parseRelationsArgs(args[1:], getenv)
+	}
 	cfg := config{maskKey: getenv(mask.KeyVariable)}
 	fs := flag.NewFlagSet("rowpull", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -188,6 +227,7 @@ func parseArgs(args []string, getenv func(string) string) (config, error) {
 	fs.StringVar(&cfg.policy, "policy", "", "")
 	fs.BoolVar(&cfg.unsafe, "unsafe-no-mask", false, "")
 	fs.StringVar(&cfg.relations, "relations", "", "")
+	fs.BoolVar(&cfg.strict, "strict-relations", false, "")
 	fs.IntVar(&cfg.opts.Depth, "depth", 2, "")
 	fs.IntVar(&cfg.opts.MaxChildren, "max-children", 100, "")
 
@@ -239,32 +279,33 @@ func parseArgs(args []string, getenv func(string) string) (config, error) {
 
 var errNoSource = errors.New("no source given, set ROWPULL_DSN or use --dsn")
 
-// connect opens the source and returns its schema with all relations.
-func connect(ctx context.Context, cfg config) (*source.Snapshot, *schema.Schema, error) {
+// connect opens the source and returns its schema with all relations, and the
+// content of the relations file.
+func connect(ctx context.Context, cfg config) (*source.Snapshot, *schema.Schema, relations.Config, error) {
 	var rel relations.Config
 	if cfg.relations != "" {
 		data, err := os.ReadFile(cfg.relations)
 		if err != nil {
-			return nil, nil, fmt.Errorf("read relations file: %w", err)
+			return nil, nil, rel, fmt.Errorf("read relations file: %w", err)
 		}
 		if rel, err = relations.Parse(data); err != nil {
-			return nil, nil, fmt.Errorf("relations file %s: %w", cfg.relations, err)
+			return nil, nil, rel, fmt.Errorf("relations file %s: %w", cfg.relations, err)
 		}
 	}
 	snap, err := source.Open(ctx, cfg.dsn)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, rel, err
 	}
 	sc, err := snap.Schema(ctx)
 	if err != nil {
 		_ = snap.Close()
-		return nil, nil, fmt.Errorf("read schema: %w", err)
+		return nil, nil, rel, fmt.Errorf("read schema: %w", err)
 	}
 	if err := rel.Apply(sc); err != nil {
 		_ = snap.Close()
-		return nil, nil, fmt.Errorf("relations file %s: %w", cfg.relations, err)
+		return nil, nil, rel, fmt.Errorf("relations file %s: %w", cfg.relations, err)
 	}
-	return snap, sc, nil
+	return snap, sc, rel, nil
 }
 
 func run(ctx context.Context, cfg config, stdout, stderr io.Writer) error {
@@ -280,7 +321,7 @@ func run(ctx context.Context, cfg config, stdout, stderr io.Writer) error {
 			return err
 		}
 	}
-	snap, sc, err := connect(ctx, cfg)
+	snap, sc, rel, err := connect(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -334,10 +375,13 @@ func run(ctx context.Context, cfg config, stdout, stderr io.Writer) error {
 		logf(stderr, "note: depth limit %d reached, children of %d row(s) were not looked up", cfg.opts.Depth, res.DepthStopped)
 	}
 	logf(stderr, "collected %d row(s) from %d table(s) with %d row lookup queries", res.Total(), len(res.Tables), snap.Queries())
+	if err := warnUndeclared(ctx, snap, sc, rel, res, cfg.strict, stderr); err != nil {
+		return err
+	}
 
 	// An open decision only matters for the tables of this slice.
 	open = slices.DeleteFunc(open, func(p policy.Problem) bool {
-		return !slices.ContainsFunc(res.Tables, func(t slice.TableRows) bool { return t.Table.Name == p.Table })
+		return !slices.ContainsFunc(res.Tables, func(t slice.TableRows) bool { return p.Concerns(t.Table.Name) })
 	})
 	if cfg.dryRun {
 		if err := errors.Join(printPlan(stdout, res), printMasks(stdout, res, sc, pol, open)); err != nil {
@@ -345,7 +389,7 @@ func run(ctx context.Context, cfg config, stdout, stderr io.Writer) error {
 		}
 	}
 	if err := policy.Errors(open); err != nil {
-		return fmt.Errorf("the policy has no final decision for %d column(s) of this slice, nothing was exported:\n%w", len(open), err)
+		return fmt.Errorf("the policy has no final decision for this slice, %d still open, nothing was exported:\n%w", len(open), err)
 	}
 	if pol != nil {
 		if res, err = plan.Apply(ctx, snap, masker, res); err != nil {

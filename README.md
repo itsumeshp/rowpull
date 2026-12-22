@@ -10,7 +10,7 @@ rowpull --policy policy.json --out slice.sql orders:48213
 
 A customer reports a bug in order 48213. Your local data is fake, so you can't reproduce it. A full production dump is large and full of personal data. rowpull gives you that order with its customer, items, products and payments, and nothing else.
 
-> **Status: early.** Tested only on MySQL 8.4 with a made-up shop database. Read [Limits](#limits) before you point it at real data.
+> **Status: early.** Tested only on MySQL 8.4, with a made-up shop database and the schemas of two Laravel apps (Monica and BookStack). Read [Limits](#limits) before you point it at real data.
 
 ## How it works
 
@@ -66,11 +66,33 @@ A policy gives every column a decision:
 }
 ```
 
-`review` means undecided, and it blocks the export. Run `rowpull --help` for all masks and options.
+`review` means undecided, and it blocks the export.
+
+Names that repeat, such as `created_at`, need only one decision. `policy init` collects them in a `columns` section:
+
+```json
+{
+  "version": 1,
+  "columns": { "created_at": "keep", "updated_at": "keep" },
+  "tables": { "orders": { "id": "keep" } }
+}
+```
+
+- An entry of a table always wins over a rule.
+- A `keep` rule skips columns that look sensitive or have another type. They need their own entry.
+- A new table blocks the export until you run `policy init` again. Check what it prints.
+
+Run `rowpull --help` for all masks and options.
 
 ## Relations without a foreign key
 
-Laravel polymorphic relations and plain id columns are invisible to MySQL. Describe them in a file and pass it to every command with `--relations relations.json`:
+Laravel polymorphic relations and plain id columns are invisible to MySQL. Without them a slice can be incomplete. rowpull warns when it sees such columns, but it never follows a guess. Let it write a draft, then check and edit it:
+
+```bash
+rowpull relations suggest > relations.json
+```
+
+Pass the file to every command with `--relations relations.json`:
 
 ```json
 {
@@ -81,15 +103,19 @@ Laravel polymorphic relations and plain id columns are invisible to MySQL. Descr
       "id_column": "commentable_id",
       "types": { "App\\Models\\Order": "orders" }
     }
-  ]
+  ],
+  "ignore": [{ "table": "users", "columns": ["legacy_id"] }]
 }
 ```
+
+`ignore` marks columns that you checked and that are no relations. Use `--strict-relations` in CI to turn the warning into an error.
 
 ## Limits
 
 - **Masked is not anonymous.** Kept columns, ids and links between rows can still identify people.
 - **`keep` means copied as it is.** An email typed inside a kept text column is exported.
 - **Suggestions are only a start.** They come from English column names. Review every line.
+- **Relation warnings are guesses.** They come from column names, so some relations are missed. No warning does not prove that a slice is complete.
 - **MySQL 8 only.** MySQL 5.7 and MariaDB are untested and probably fail.
 - **Memory.** The whole slice is held in memory.
 - **Decimals inside JSON** can change form, for example `1.10` to `1.1`.

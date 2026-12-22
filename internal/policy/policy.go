@@ -20,12 +20,16 @@ const Version = 1
 // exactly, also in case: a near match is an error and never a guess.
 type Policy struct {
 	Tables map[string]map[string]mask.Decision
+	// Columns holds rules: one decision for a column name in all listed tables.
+	Columns map[string]mask.Decision
 }
 
 // New returns an empty policy.
-func New() *Policy { return &Policy{Tables: map[string]map[string]mask.Decision{}} }
+func New() *Policy {
+	return &Policy{Tables: map[string]map[string]mask.Decision{}, Columns: map[string]mask.Decision{}}
+}
 
-// Decision returns the entry for a column.
+// Decision returns the entry that a table has for a column. It ignores rules.
 func (p *Policy) Decision(table, column string) (mask.Decision, bool) {
 	d, ok := p.Tables[table][column]
 	return d, ok
@@ -75,6 +79,10 @@ func Parse(data []byte) (*Policy, error) {
 			if err := p.readTables(f.value); err != nil {
 				return nil, err
 			}
+		case "columns":
+			if err := p.readRules(f.value); err != nil {
+				return nil, err
+			}
 		default:
 			return nil, fmt.Errorf("unknown field %q", f.name)
 		}
@@ -83,6 +91,21 @@ func Parse(data []byte) (*Policy, error) {
 		return nil, errors.New(`the fields "version" and "tables" are required`)
 	}
 	return p, nil
+}
+
+func (p *Policy) readRules(value any) error {
+	rules, ok := value.([]field)
+	if !ok {
+		return errors.New(`"columns" must be an object of column names`)
+	}
+	for _, r := range rules {
+		d, err := readDecision(r.value)
+		if err != nil {
+			return fmt.Errorf("columns.%s: %w", r.name, err)
+		}
+		p.Columns[r.name] = d
+	}
+	return nil
 }
 
 func (p *Policy) readTables(value any) error {
@@ -203,14 +226,29 @@ func readValue(dec *json.Decoder, path string) (any, error) {
 // change shows up as a small diff in code review.
 func (p *Policy) Format() ([]byte, error) {
 	var b bytes.Buffer
-	b.WriteString("{\n  \"version\": " + strconv.Itoa(Version) + ",\n  \"tables\": {")
+	b.WriteString("{\n  \"version\": " + strconv.Itoa(Version) + ",\n")
+	if len(p.Columns) > 0 {
+		b.WriteString("  \"columns\": {")
+		for i, column := range sortedKeys(p.Columns) {
+			separate(&b, i, "\n    ")
+			if err := errors.Join(quote(&b, column), writeDecision(&b, p.Columns[column])); err != nil {
+				return nil, err
+			}
+		}
+		b.WriteString("\n  },\n")
+	}
+	b.WriteString("  \"tables\": {")
 	for i, table := range sortedKeys(p.Tables) {
 		separate(&b, i, "\n    ")
 		if err := quote(&b, table); err != nil {
 			return nil, err
 		}
-		b.WriteString(": {")
 		columns := p.Tables[table]
+		if len(columns) == 0 {
+			b.WriteString(": {}") // Listed, and all columns are left to rules.
+			continue
+		}
+		b.WriteString(": {")
 		for j, column := range sortedKeys(columns) {
 			separate(&b, j, "\n      ")
 			if err := errors.Join(quote(&b, column), writeDecision(&b, columns[column])); err != nil {

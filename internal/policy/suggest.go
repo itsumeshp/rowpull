@@ -1,50 +1,148 @@
 package policy
 
 import (
+	"cmp"
+	"fmt"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/itsumeshp/rowpull/internal/mask"
 	"github.com/itsumeshp/rowpull/internal/schema"
 )
 
-// Added is a decision that Merge has put into the policy.
+// Added is something that Merge has put into the policy.
 type Added struct {
-	Table, Column string
+	Table, Column string // Table is empty for a rule. Column is empty for a table that only needs rules.
 	Decision      mask.Decision
+	Columns       int      // The number of columns that made a rule worth it.
+	ByRule        []string // For a new table, the columns that a rule with a final decision covers.
 }
 
-// Merge adds an entry for every stored column that has none. Existing entries
-// are never changed, not even wrong ones.
-func Merge(s *schema.Schema, p *Policy) []Added {
-	groups := s.Groups()
-	morphTypes := map[schema.ColumnRef]bool{}
-	for _, m := range s.Morphs {
-		morphTypes[schema.ColumnRef{Table: m.Table, Col: m.TypeCol}] = true
+func (a Added) String() string {
+	switch {
+	case a.Table == "":
+		return fmt.Sprintf("rule %s: %s, one decision for %d columns", a.Column, a.Decision.Action, a.Columns)
+	case a.Column == "":
+		if len(a.ByRule) == 0 {
+			return "table " + a.Table + ": all columns wait for a rule"
+		}
+		return "table " + a.Table + ": decided by rules, check that they fit: " + strings.Join(a.ByRule, ", ")
 	}
-	before := p.Decisions(s)
+	return fmt.Sprintf("%s.%s: %s", a.Table, a.Column, a.Decision.Action)
+}
+
+// Merge adds what is missing. Every stored column ends up with an entry or with a
+// rule. A name that is undecided in several tables gets one rule with review
+// instead of many entries. Existing entries and rules are never changed, not even
+// wrong ones.
+func Merge(s *schema.Schema, p *Policy) []Added {
 	var added []Added
+	// What a rule covers now decides which type it stands for. Without this, many
+	// new tables could turn a rule for dates into a rule for text.
+	resolved := p.resolve(s)
+	stands := map[string]string{}
+	for ref, o := range resolved {
+		if o.rule && o.decided {
+			stands[ref.Column().Name] = family(ref.Column())
+		}
+	}
+	sug := newSuggester(s, decisionsOf(resolved))
+	var fresh []string // Tables that the policy did not list.
+	for _, name := range s.TableNames() {
+		if _, ok := p.Tables[name]; ok {
+			continue
+		}
+		p.Tables[name] = map[string]mask.Decision{}
+		fresh = append(fresh, name)
+		for i, c := range s.Tables[name].Columns {
+			ref := schema.ColumnRef{Table: s.Tables[name], Col: i}
+			if f, ok := stands[c.Name]; ok && !c.Generated && p.Columns[c.Name].Action == mask.Keep && f != family(c) {
+				d := sug.suggest(ref)
+				p.set(name, c.Name, d)
+				added = append(added, Added{Table: name, Column: c.Name, Decision: d})
+			}
+		}
+	}
+	resolved = p.resolve(s)
+	sug.before = decisionsOf(resolved)
+	undecided := map[string][]schema.ColumnRef{}
 	for _, name := range s.TableNames() {
 		t := s.Tables[name]
 		for i, c := range t.Columns {
 			ref := schema.ColumnRef{Table: t, Col: i}
-			if _, ok := before[ref]; ok || c.Generated {
+			if c.Generated || resolved[ref].decided {
 				continue
 			}
-			d := mask.Decision{Action: mask.Keep}
-			switch {
-			case morphTypes[ref]:
-			case groups[ref] != nil:
-				d = suggestGroup(before, groups[ref])
-			default:
-				d = suggest(ref)
+			d := sug.suggest(ref)
+			// Related columns are decided as a group, and that needs entries.
+			if d.Action == mask.Review && sug.groups[ref] == nil && !p.hasRule(c.Name) {
+				undecided[c.Name] = append(undecided[c.Name], ref)
+				continue
 			}
 			p.set(name, c.Name, d)
-			added = append(added, Added{name, c.Name, d})
+			added = append(added, Added{Table: name, Column: c.Name, Decision: d})
 		}
 	}
+	review := mask.Decision{Action: mask.Review}
+	for _, column := range sortedKeys(undecided) {
+		refs := undecided[column]
+		common, clear := commonFamily(refs)
+		var ruled int
+		for _, ref := range refs {
+			if clear && family(ref.Column()) == common {
+				ruled++
+			}
+		}
+		for _, ref := range refs {
+			if ruled < 2 || family(ref.Column()) != common {
+				p.set(ref.Table.Name, column, review)
+				added = append(added, Added{Table: ref.Table.Name, Column: column, Decision: review})
+			}
+		}
+		if ruled >= 2 {
+			p.Columns[column] = review
+			added = append(added, Added{Column: column, Decision: review, Columns: ruled})
+		}
+	}
+	for _, name := range fresh {
+		t := s.Tables[name]
+		var byRule []string
+		for i, c := range t.Columns {
+			if o := resolved[schema.ColumnRef{Table: t, Col: i}]; o.rule && o.decided && o.decision.Action != mask.Review {
+				byRule = append(byRule, c.Name+"="+string(o.decision.Action))
+			}
+		}
+		if len(byRule) > 0 || len(p.Tables[name]) == 0 {
+			added = append(added, Added{Table: name, ByRule: byRule})
+		}
+	}
+	slices.SortStableFunc(added, func(a, b Added) int { return cmp.Compare(a.Table, b.Table) })
 	return added
+}
+
+// suggester proposes decisions. before holds what is decided already.
+type suggester struct {
+	groups     map[schema.ColumnRef][]schema.ColumnRef
+	morphTypes map[schema.ColumnRef]bool
+	before     mask.Decisions
+}
+
+func newSuggester(s *schema.Schema, before mask.Decisions) *suggester {
+	g := &suggester{groups: s.Groups(), morphTypes: map[schema.ColumnRef]bool{}, before: before}
+	for _, m := range s.Morphs {
+		g.morphTypes[schema.ColumnRef{Table: m.Table, Col: m.TypeCol}] = true
+	}
+	return g
+}
+
+func (g *suggester) suggest(ref schema.ColumnRef) mask.Decision {
+	switch {
+	case g.morphTypes[ref]:
+		return mask.Decision{Action: mask.Keep}
+	case g.groups[ref] != nil:
+		return suggestGroup(g.before, g.groups[ref])
+	}
+	return suggest(ref)
 }
 
 // suggestGroup gives related columns one common decision. If some of them are
@@ -194,7 +292,10 @@ var people = strings.Fields("user users customer customers employee employees pe
 // topicOf says why a column name looks sensitive, or returns "".
 func topicOf(ref schema.ColumnRef) string {
 	c := ref.Column()
-	words := splitWords(c.Name)
+	words := schema.Words(c.Name)
+	if c.Kind == schema.KindInt && len(words) > 2 && words[0] == "number" && words[1] == "of" {
+		words = words[2:] // number_of_views is a count, the same as view_count.
+	}
 	padded := " " + strings.Join(words, " ") + " "
 	for _, group := range topics {
 		for _, phrase := range strings.Split(group.phrases, ", ") {
@@ -207,8 +308,12 @@ func topicOf(ref schema.ColumnRef) string {
 			return group.topic
 		}
 	}
+	// It holds nothing secret, but it is made to find one row, also from outside.
+	if len(words) == 1 && slices.Contains([]string{"uuid", "guid", "ulid"}, words[0]) {
+		return "identifier"
+	}
 	if len(words) == 1 && words[0] == "name" {
-		table := splitWords(ref.Table.Name)
+		table := schema.Words(ref.Table.Name)
 		if len(table) > 0 && slices.Contains(people, table[len(table)-1]) {
 			return "person"
 		}
@@ -222,7 +327,7 @@ func topicOf(ref schema.ColumnRef) string {
 // an address. National_id and the like are still sensitive.
 func keyTopicOf(ref schema.ColumnRef) string {
 	c := ref.Column()
-	words := splitWords(c.Name)
+	words := schema.Words(c.Name)
 	padded := " " + strings.Join(words, " ") + " "
 	isID := len(words) > 0 && slices.Contains([]string{"id", "uuid", "guid", "ulid"}, words[len(words)-1])
 	for _, group := range topics {
@@ -233,7 +338,7 @@ func keyTopicOf(ref schema.ColumnRef) string {
 		}
 	}
 	// The text key of a session or token table is the secret itself.
-	table := splitWords(ref.Table.Name)
+	table := schema.Words(ref.Table.Name)
 	isText := c.Kind == schema.KindString || c.Kind == schema.KindBinary
 	if isText && len(table) > 0 && slices.Contains([]string{"session", "sessions", "token", "tokens"}, table[len(table)-1]) {
 		return "secret"
@@ -243,24 +348,4 @@ func keyTopicOf(ref schema.ColumnRef) string {
 
 func isReferenceWord(phrase string) bool {
 	return slices.Contains([]string{"number", "num", "no", "code", "ref", "reference", "identifier"}, phrase)
-}
-
-// splitWords cuts snake_case, kebab-case and camelCase names into lower case
-// words.
-func splitWords(name string) []string {
-	var b strings.Builder
-	runes := []rune(name)
-	for i, r := range runes {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			b.WriteByte(' ')
-			continue
-		}
-		startsWord := i > 0 && unicode.IsUpper(r) &&
-			(unicode.IsLower(runes[i-1]) || i+1 < len(runes) && unicode.IsUpper(runes[i-1]) && unicode.IsLower(runes[i+1]))
-		if startsWord {
-			b.WriteByte(' ')
-		}
-		b.WriteRune(unicode.ToLower(r))
-	}
-	return strings.Fields(b.String())
 }
