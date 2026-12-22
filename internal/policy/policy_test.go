@@ -115,6 +115,12 @@ func TestSuggestions(t *testing.T) {
 		{"orders", "note", "text", 65535, mask.Redact},
 		{"orders", "meta", "json", 0, mask.Review},
 		{"orders", "file", "blob", 65535, mask.Review},
+		{"orders", "uuid", "char", 36, mask.UUID},
+		{"orders", "UUID", "char", 32, mask.UUID},
+		{"orders", "guid", "binary", 16, mask.UUID},
+		{"orders", "uuid", "varchar", 26, mask.Hash},
+		{"orders", "uuid", "varbinary", 36, mask.Hash},
+		{"orders", "ulid", "char", 26, mask.Hash},
 	}
 	for _, tt := range tests {
 		c := column(tt.column, tt.dataType, tt.length)
@@ -237,6 +243,7 @@ func TestCheckGroups(t *testing.T) {
 	}{
 		{"all kept", policy(mask.Keep, mask.Keep, mask.Keep), ""},
 		{"all hashed", policy(mask.Hash, mask.Hash, mask.Hash), ""},
+		{"all uuid but too short", policy(mask.UUID, mask.UUID, mask.UUID), "invalid a.id invalid a.self invalid b.a_id"},
 		{"parent only", policy(mask.Hash, mask.Keep, mask.Keep), "group a.id"},
 		{"child only", policy(mask.Keep, mask.Keep, mask.Hash), "group a.id"},
 		{"self reference left out", policy(mask.Hash, mask.Keep, mask.Hash), "group a.id"},

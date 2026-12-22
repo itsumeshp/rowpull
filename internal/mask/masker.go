@@ -129,6 +129,8 @@ func (m *Masker) value(d Decision, c schema.Column, l limits, original schema.Va
 		default:
 			out = letters(sum, min(l.length, 26))
 		}
+	case UUID:
+		out = uuidData(c, l, original.Data, sum)
 	case Email:
 		out = "u" + letters(sum, min(l.length-len(emailDomain)-1, 16)) + emailDomain
 	case Phone:

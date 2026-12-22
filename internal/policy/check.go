@@ -194,7 +194,7 @@ func checkGroup(decisions mask.Decisions, group []schema.ColumnRef) error {
 		}
 	}
 	if a := decisions[first].Action; !a.Joinable() {
-		return fmt.Errorf("%s cannot be used on related columns, use hash, email, phone or keep: %s", a, describe(decisions, decided))
+		return fmt.Errorf("%s cannot be used on related columns, use hash, uuid, email, phone or keep: %s", a, describe(decisions, decided))
 	}
 	// All members count here, decided or not: the limits come from all of them.
 	for _, ref := range group {

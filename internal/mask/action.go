@@ -31,6 +31,7 @@ const (
 	StreetAddress Action = "street_address" // A number and an invented street.
 	Redact        Action = "redact"         // The same placeholder everywhere.
 	Hash          Action = "hash"           // Opaque text, number or bytes.
+	UUID          Action = "uuid"           // A valid random-looking UUID.
 	Null          Action = "null"           // NULL.
 	Fixed         Action = "fixed"          // A value from the policy.
 	DateShift     Action = "date_shift"     // Moved by up to MaxDays days.
@@ -39,7 +40,7 @@ const (
 // Known reports whether a is one of the actions above.
 func (a Action) Known() bool {
 	switch a {
-	case Keep, Review, Email, PersonName, Phone, StreetAddress, Redact, Hash, Null, Fixed, DateShift:
+	case Keep, Review, Email, PersonName, Phone, StreetAddress, Redact, Hash, UUID, Null, Fixed, DateShift:
 		return true
 	}
 	return false
@@ -50,7 +51,7 @@ func (a Action) constant() bool { return a == Redact || a == Fixed }
 
 // Joinable reports whether the mask gives different values enough distinct
 // results to be used on columns that relations tie together.
-func (a Action) Joinable() bool { return a == Hash || a == Email || a == Phone }
+func (a Action) Joinable() bool { return a == Hash || a == UUID || a == Email || a == Phone }
 
 // Decision is an action with its parameters. Decisions are comparable.
 type Decision struct {
@@ -68,6 +69,7 @@ const (
 	minName   = 6
 	minPhone  = 10 // +999 + 6 digits
 	minStreet = 20
+	minUUID   = 32 // Without dashes. With dashes it is dashedUUID.
 )
 
 // Compatible reports why a decision cannot be used on a column. It needs no
@@ -116,6 +118,14 @@ func Compatible(t *schema.Table, col int, d Decision) error {
 			c.Kind == schema.KindDecimal && c.Precision > c.Scale:
 			return nil
 		}
+	case UUID:
+		if c.Kind == schema.KindBinary {
+			if c.Length != uuidBytes {
+				return fmt.Errorf("uuid needs exactly %d bytes in a binary column, this one has %d", uuidBytes, c.Length)
+			}
+			return nil
+		}
+		return needText(minUUID)
 	case Null:
 		if !c.Nullable {
 			return errors.New("null cannot be used, the column is NOT NULL")
