@@ -27,6 +27,9 @@ func (s *Snapshot) CheckReadable(ctx context.Context, sc *schema.Schema) error {
 // holds values for cols, and the expressions may name those columns. MySQL gets
 // the values as typed parameters, so collations and functions behave exactly as
 // they will when the slice is loaded. No table is read.
+//
+// The values can show up in the query log of the server. Callers must not pass
+// an original value of a masked column.
 func (s *Snapshot) Eval(ctx context.Context, t *schema.Table, cols []int, rows [][]schema.Value, exprs []string) ([][]schema.Value, error) {
 	if len(cols) == 0 || len(exprs) == 0 {
 		return nil, errors.New("nothing to evaluate")

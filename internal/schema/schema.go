@@ -62,7 +62,8 @@ type Value struct {
 // Text returns a non-NULL value.
 func Text(s string) Value { return Value{Valid: true, Data: s} }
 
-// Row holds one value per column, in Table.Columns order.
+// Row holds one value per column, in Table.Columns order, followed by one value
+// per expression in Table.Derived.
 type Row []Value
 
 // Pick returns the values at the given column positions.
@@ -153,6 +154,10 @@ type Table struct {
 	KeySource KeySource
 	Uniques   []Index // Every unique index, the primary key included.
 	Checks    []Check
+	// Derived lists SQL expressions over the columns that the source computes
+	// while it reads a row. Masking asks for sort keys this way, so that it never
+	// has to send a value back. The results are never exported.
+	Derived []string
 	// Unfollowable lists foreign keys whose parent table cannot be read here.
 	Unfollowable []Unfollowable
 	// HasInsertTrigger is set when an INSERT trigger is visible on the table.

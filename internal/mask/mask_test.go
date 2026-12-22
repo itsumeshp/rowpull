@@ -2,6 +2,7 @@ package mask
 
 import (
 	"context"
+	"errors"
 	"math"
 	"regexp"
 	"strconv"
@@ -214,19 +215,13 @@ func TestCompatible(t *testing.T) {
 	}
 }
 
-// foldCase stands in for MySQL: it returns the values in lower case.
-type foldCase struct{}
+// noEval fails the test when masking sends anything although nothing has to be
+// verified.
+type noEval struct{ t *testing.T }
 
-func (foldCase) Eval(_ context.Context, _ *schema.Table, _ []int, rows [][]schema.Value, exprs []string) ([][]schema.Value, error) {
-	out := make([][]schema.Value, len(rows))
-	for i, r := range rows {
-		for range exprs {
-			v := r[0]
-			v.Data = strings.ToLower(v.Data)
-			out[i] = append(out[i], v)
-		}
-	}
-	return out, nil
+func (n noEval) Eval(context.Context, *schema.Table, []int, [][]schema.Value, []string) ([][]schema.Value, error) {
+	n.t.Error("a value was sent to the source for no reason")
+	return nil, errors.New("unexpected")
 }
 
 func TestApply(t *testing.T) {
@@ -234,9 +229,18 @@ func TestApply(t *testing.T) {
 	name.Name = "name"
 	table := &schema.Table{Name: "t", Key: []int{0}, KeySource: schema.KeyPrimary, Columns: []schema.Column{name, text(50)}}
 	s := &schema.Schema{Tables: map[string]*schema.Table{"t": table}}
-	res := &slice.Result{Tables: []slice.TableRows{{Table: table, Rows: []schema.Row{
-		{schema.Text("Ann"), schema.Text("1")}, {schema.Text("ann"), schema.Text("2")}, {schema.Text("bob"), schema.Text("3")},
-	}}}}
+	// read stands in for the source, which adds the sort keys to each row.
+	read := func() *slice.Result {
+		var rows []schema.Row
+		for _, r := range [][2]string{{"Ann", "1"}, {"ann", "2"}, {"bob", "3"}} {
+			row := schema.Row{schema.Text(r[0]), schema.Text(r[1])}
+			for range table.Derived {
+				row = append(row, schema.Text(strings.ToLower(r[0])))
+			}
+			rows = append(rows, row)
+		}
+		return &slice.Result{Tables: []slice.TableRows{{Table: table, Rows: rows}}}
+	}
 	first, second := schema.ColumnRef{Table: table, Col: 0}, schema.ColumnRef{Table: table, Col: 1}
 	ctx := context.Background()
 
@@ -245,12 +249,20 @@ func TestApply(t *testing.T) {
 		"review":         {first: {Action: Hash}, second: {Action: Review}},
 		"unknown action": {first: {Action: Hash}, second: {Action: "rot13"}},
 	} {
-		if _, err := Apply(ctx, foldCase{}, masker(t, testKey), s, d, res); err == nil || !strings.Contains(err.Error(), "no reviewed decision") {
+		plan := NewPlan(s, d)
+		if _, err := plan.Apply(ctx, noEval{t}, masker(t, testKey), read()); err == nil || !strings.Contains(err.Error(), "no reviewed decision") {
 			t.Errorf("%s: Apply is the last gate and must refuse, got %v", name, err)
 		}
 	}
 
-	out, err := Apply(ctx, foldCase{}, masker(t, testKey), s, Decisions{first: {Action: Hash}, second: {Action: Keep}}, res)
+	table.Derived = nil
+	unprepared := read()
+	plan := NewPlan(s, Decisions{first: {Action: Hash}, second: {Action: Keep}})
+	if _, err := plan.Apply(ctx, noEval{t}, masker(t, testKey), unprepared); err == nil {
+		t.Error("rows that were read before the plan have no sort keys and must be refused")
+	}
+	res := read()
+	out, err := plan.Apply(ctx, noEval{t}, masker(t, testKey), res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,6 +273,9 @@ func TestApply(t *testing.T) {
 	byID := map[string]string{}
 	for i, r := range rows {
 		byID[r[1].Data] = r[0].Data
+		if len(r) != 2 {
+			t.Error("derived values must not stay in the masked rows")
+		}
 		if i > 0 && rows[i-1][0].Data > r[0].Data {
 			t.Error("rows must be in order of the masked key, the old order leaks information")
 		}
@@ -269,7 +284,8 @@ func TestApply(t *testing.T) {
 		t.Errorf("values that are equal by collation must stay equal: %v", byID)
 	}
 
-	kept, err := Apply(ctx, foldCase{}, masker(t, testKey), s, Decisions{first: {Action: Keep}, second: {Action: Keep}}, res)
+	plan = NewPlan(s, Decisions{first: {Action: Keep}, second: {Action: Keep}})
+	kept, err := plan.Apply(ctx, noEval{t}, masker(t, testKey), read())
 	if err != nil || kept.Masked {
 		t.Errorf("a policy that keeps everything must not claim to mask: %v, %v", kept.Masked, err)
 	}

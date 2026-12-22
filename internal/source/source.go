@@ -156,7 +156,7 @@ func (s *Snapshot) run(ctx context.Context, t *schema.Table, text string, args [
 	}
 	defer func() { err = errors.Join(err, rows.Close()) }()
 	var key int
-	raw := make([]sql.RawBytes, len(t.Columns))
+	raw := make([]sql.RawBytes, len(t.Columns)+len(t.Derived))
 	dest := make([]any, 0, len(raw)+1)
 	dest = append(dest, &key)
 	for i := range raw {
@@ -192,6 +192,10 @@ func buildQuery(q slice.Query, start, end int) (string, []any, error) {
 		if err != nil {
 			return "", nil, err
 		}
+		exprs.WriteString(", ")
+		exprs.WriteString(e)
+	}
+	for _, e := range t.Derived {
 		exprs.WriteString(", ")
 		exprs.WriteString(e)
 	}
