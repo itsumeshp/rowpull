@@ -1,4 +1,4 @@
-.PHONY: build up down check test
+.PHONY: build up down check test dist
 
 build:
 	go build -o bin/rowpull ./cmd/rowpull
@@ -19,3 +19,20 @@ check:
 # Set ROWPULL_REQUIRE_MYSQL=1 to fail instead of skipping.
 test: check
 	go test -race -count=1 -v ./...
+
+# Release archives for every platform, with checksums, in dist/.
+VERSION ?= dev
+PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
+
+dist:
+	@test ! -e dist || { echo "dist/ already exists, move it away first"; exit 1; }
+	@set -e; for p in $(PLATFORMS); do \
+	  os=$${p%/*}; arch=$${p#*/}; bin=rowpull; \
+	  if [ $$os = windows ]; then bin=rowpull.exe; fi; \
+	  dir=dist/build/$${os}_$$arch; mkdir -p $$dir; cp LICENSE README.md $$dir/; \
+	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath \
+	    -ldflags "-s -w -X main.version=$(VERSION)" -o $$dir/$$bin ./cmd/rowpull; \
+	  tar -C $$dir -czf dist/rowpull_$(VERSION)_$${os}_$$arch.tar.gz $$bin LICENSE README.md; \
+	  echo "built $$os/$$arch"; \
+	done
+	@cd dist && sha256sum *.tar.gz > checksums.txt
