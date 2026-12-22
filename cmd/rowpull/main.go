@@ -24,9 +24,32 @@ func main() {
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := cli.Run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
+	code := run(ctx)
 	stop()
 	os.Exit(code)
+}
+
+func run(ctx context.Context) int {
+	dir, err := os.Getwd()
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "rowpull: error: cannot find the current directory:", err)
+		return cli.ExitFailure
+	}
+	return cli.RunEnv(ctx, os.Args[1:], cli.Env{
+		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, Dir: dir,
+		Interactive:    isTerminal(os.Stdin) && isTerminal(os.Stderr),
+		StdoutTerminal: isTerminal(os.Stdout),
+	})
+}
+
+// isTerminal treats every character device except the null device as a terminal.
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	null, err := os.Stat(os.DevNull)
+	return err != nil || !os.SameFile(info, null)
 }
 
 // versionName prefers the version of the release build, then the module version

@@ -161,6 +161,9 @@ func command(t *testing.T, database string, extra map[string]string, args ...str
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if args[0] != "policy" && args[0] != "relations" {
+		args = append([]string{"--verbose"}, args...) // Many tests are about the details.
+	}
 	var stdout, stderr bytes.Buffer
 	env := func(name string) string {
 		if name == "ROWPULL_DSN" {

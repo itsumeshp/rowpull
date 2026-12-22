@@ -50,6 +50,38 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+func TestHelpTopics(t *testing.T) {
+	help := func(args ...string) (int, string) {
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), args, func(string) string { return "" }, &stdout, &stderr)
+		return code, stdout.String()
+	}
+	_, main := help("--help")
+	lines := strings.Split(main, "\n")
+	if len(lines) > 30 {
+		t.Errorf("the help has %d lines, so it does not fit one screen", len(lines))
+	}
+	for _, line := range lines {
+		if len(line) > 90 {
+			t.Errorf("line of %d characters: %s", len(line), line)
+		}
+	}
+	for topic, want := range map[string]string{"policy": "date_shift", "relations": "polymorphic", "safety": "server_uuid", "flags": "--max-children"} {
+		if code, text := help("help", topic); code != ExitOK || !strings.Contains(text, want) {
+			t.Errorf("help %s: code %d, no %q", topic, code, want)
+		}
+		if !strings.Contains(main, "rowpull help "+topic) {
+			t.Errorf("the main help does not mention %s", topic)
+		}
+	}
+	if code, text := help("policy", "--help"); code != ExitOK || text != helpPolicy {
+		t.Error("policy --help is not the policy help")
+	}
+	if code, _ := help("help", "nope"); code != ExitUsage {
+		t.Errorf("unknown topic: code %d", code)
+	}
+}
+
 func TestHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run(context.Background(), []string{"--help"}, func(string) string { return "user:hunter2@/x" }, &stdout, &stderr)

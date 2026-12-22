@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -16,7 +15,7 @@ import (
 // checkLeftovers fails when a value that is about to be written contains an
 // original of a masked column. It says what was not compared, so that a pass does
 // not promise too much.
-func checkLeftovers(original, written *slice.Result, decisions mask.Decisions, dryRun bool, stdout, stderr io.Writer) error {
+func checkLeftovers(original, written *slice.Result, decisions mask.Decisions, dryRun, detail bool, stdout, stderr io.Writer) error {
 	report := leak.Check(original, written, decisions)
 	common, uncompared, encrypted := report.Totals()
 	blocking := report.Blocking()
@@ -30,8 +29,13 @@ func checkLeftovers(original, written *slice.Result, decisions mask.Decisions, d
 			logf(stderr, "warning: %s, accepted by allow_leftovers", f)
 		}
 	}
-	logf(stderr, "leftover check: looked for %d original value(s) of masked columns, %d column(s) hold some. "+
-		"Not looked for: %d too short or too common, %d dates and small numbers, %d encrypted", report.Compared, len(report.Findings), common, uncompared, encrypted)
+	if skipped := common + uncompared + encrypted; !detail && len(blocking) == 0 && skipped > 0 {
+		logf(stderr, "note: %d masked value(s) are too short, too common or encrypted, so kept columns were not searched for them (--verbose)", skipped)
+	}
+	if detail {
+		logf(stderr, "leftover check: looked for %d original value(s) of masked columns, %d column(s) hold some. "+
+			"Not looked for: %d too short or too common, %d dates and small numbers, %d encrypted", report.Compared, len(report.Findings), common, uncompared, encrypted)
+	}
 	if len(blocking) == 0 {
 		return nil
 	}
@@ -39,10 +43,18 @@ func checkLeftovers(original, written *slice.Result, decisions mask.Decisions, d
 	for i, f := range blocking {
 		lines[i] = "  " + f.String()
 	}
-	return errors.New("these columns still hold values that the policy masks elsewhere, nothing was exported:\n" +
+	return &leftoverError{blocking, "these columns still hold values that the policy masks elsewhere, nothing was exported:\n" +
 		strings.Join(lines, "\n") + "\nmask them as well. If a match is harmless, accept it for that kept column with " +
-		`{"action": "keep", "allow_leftovers": true}`)
+		`{"action": "keep", "allow_leftovers": true}`}
 }
+
+// leftoverError carries the findings, so that a terminal can ask about them.
+type leftoverError struct {
+	findings []leak.Finding
+	text     string
+}
+
+func (e *leftoverError) Error() string { return e.text }
 
 func printLeftovers(w io.Writer, r *leak.Report) error {
 	var b strings.Builder

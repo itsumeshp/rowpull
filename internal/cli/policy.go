@@ -13,14 +13,15 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/itsumeshp/rowpull/internal/config"
 	"github.com/itsumeshp/rowpull/internal/mask"
 	"github.com/itsumeshp/rowpull/internal/policy"
 	"github.com/itsumeshp/rowpull/internal/schema"
 	"github.com/itsumeshp/rowpull/internal/slice"
 )
 
-func parsePolicyArgs(args []string, getenv func(string) string) (config, error) {
-	var cfg config
+func parsePolicyArgs(args []string) (settings, error) {
+	var cfg settings
 	flags := flag.NewFlagSet("rowpull policy", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.Usage = func() {}
@@ -36,14 +37,8 @@ func parsePolicyArgs(args []string, getenv func(string) string) (config, error) 
 	if cfg.command != "init" && cfg.command != "check" || flags.NArg() > 0 {
 		return cfg, errors.New("use 'rowpull policy init --policy FILE' or 'rowpull policy check --policy FILE'")
 	}
-	if cfg.policy == "" {
-		return cfg, errors.New("--policy is required")
-	}
-	if cfg.dsn == "" {
-		cfg.dsn = getenv("ROWPULL_DSN")
-	}
-	if cfg.dsn == "" {
-		return cfg, errNoSource
+	if cfg.policy == "" && cfg.command == "init" {
+		return cfg, errors.New("--policy is required. To set up " + config.Name + ", use 'rowpull init'")
 	}
 	return cfg, nil
 }
@@ -60,8 +55,22 @@ func readPolicy(path string) (*policy.Policy, error) {
 	return p, nil
 }
 
-func runPolicy(ctx context.Context, cfg config, stdout, stderr io.Writer) error {
-	p, err := readPolicy(cfg.policy)
+// loadPolicy returns the policy and the name of its file. --policy replaces the
+// policy of rowpull.json, the two are never mixed.
+func (c settings) loadPolicy(env Env) (*policy.Policy, string, error) {
+	switch {
+	case c.policy != "":
+		p, err := readPolicy(c.policy)
+		return p, c.policy, err
+	case c.usesProject():
+		return c.project.Policy, shorten(env.Dir, c.project.path), nil
+	}
+	return nil, "", nil
+}
+
+func runPolicy(ctx context.Context, cfg settings, env Env) error {
+	stdout, stderr := env.Stdout, env.Stderr
+	p, name, err := cfg.loadPolicy(env)
 	created := cfg.command == "init" && errors.Is(err, fs.ErrNotExist)
 	if created {
 		p, err = policy.New(), nil
@@ -112,9 +121,9 @@ func runPolicy(ctx context.Context, cfg config, stdout, stderr io.Writer) error 
 		logf(stderr, "%d problem(s) left, check every suggestion before you trust the policy", len(problems))
 		return nil
 	case len(problems) > 0:
-		return fmt.Errorf("policy %s has %d problem(s)", cfg.policy, len(problems))
+		return fmt.Errorf("policy %s has %d problem(s)", name, len(problems))
 	}
-	logf(stderr, "policy %s has a valid decision for every column of %d table(s)", cfg.policy, len(sc.Tables))
+	logf(stderr, "policy %s has a valid decision for every column of %d table(s)", name, len(sc.Tables))
 	return nil
 }
 

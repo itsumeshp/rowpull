@@ -5,7 +5,8 @@
 Copy one MySQL row, and everything it needs, to your local database. Personal data is masked first.
 
 ```bash
-rowpull --policy policy.json --out slice.sql orders:48213
+rowpull init orders:48213    # once: answer a few questions
+rowpull orders:48213         # every day: writes orders-48213.sql
 ```
 
 A customer reports a bug in order 48213. Your local data is fake, so you can't reproduce it. A full production dump is large and full of personal data. rowpull gives you that order with its customer, items, products and payments, and nothing else.
@@ -36,27 +37,49 @@ go install github.com/itsumeshp/rowpull/cmd/rowpull@latest
 Connect with a user that can only read, and use a replica if you have one.
 
 ```bash
-export ROWPULL_DSN='reader:password@tcp(127.0.0.1:3306)/shop'
-
-# 1. Write a policy with suggestions, then review it by hand
-rowpull policy init --policy policy.json
-
-# 2. Check that nothing is undecided. Useful in CI when the schema changes
-rowpull policy check --policy policy.json
-
-# 3. See what would be copied and masked
-rowpull --dry-run --policy policy.json orders:48213
-
-# 4. Export, then load into an empty copy of your schema
-rowpull --policy policy.json --out slice.sql orders:48213
-mysql my_empty_copy < slice.sql
+export ROWPULL_DSN='reader:password@tcp(db.example.com:3306)/shop'
 ```
 
-A policy gives every column a decision:
+**1. Set up once.** Start with a record you need. rowpull asks only about the tables around it.
+
+```bash
+rowpull init orders:48213
+```
+
+It groups similar columns. In our tests with Monica and BookStack, one record took eight or nine answers. Enter picks the safe answer, which is always to mask. It never keeps an unclear column unless you say so. You can stop at any time and continue later with the same command.
+
+The answers go into `rowpull.json`. It holds no data and no password, so commit it for your team.
+
+**2. Export.**
+
+```bash
+rowpull orders:48213              # writes orders-48213.sql
+rowpull orders:48213 --dry-run    # only shows what would be copied and masked
+```
+
+If a table has a new column, rowpull stops and asks about that one.
+
+**3. Load it into your local database.** The tables must exist, so run your migrations first.
+
+```bash
+export ROWPULL_LOCAL_DSN='root:password@tcp(127.0.0.1:3306)/shop_local'
+rowpull orders:48213 --load
+```
+
+`--load` accepts only a local port or socket, asks before it writes, and never deletes anything. If rows with the same key exist, you choose to keep or replace them.
+
+**A local port or socket can still lead to a remote server**, through an SSH tunnel, `kubectl port-forward` or a cloud database proxy. rowpull refuses the server your data comes from, but it cannot recognise any other remote server. Read the server name it prints before you answer. If your source is itself a MySQL on this machine, add `--allow-same-server`. Details are in `rowpull help safety`.
+
+To see all of this with fake data, run `make up` and `make demo`.
+
+## The policy
+
+`rowpull.json` gives every column a decision:
 
 ```json
 {
   "version": 1,
+  "columns": { "created_at": "keep", "updated_at": "keep" },
   "tables": {
     "users": {
       "id": "keep",
@@ -68,21 +91,12 @@ A policy gives every column a decision:
 }
 ```
 
-`review` means undecided, and it blocks the export.
+- `review` means undecided, and it blocks the export.
+- `columns` holds one decision for a name in all listed tables. An entry of a table always wins.
+- A `keep` in `columns` skips columns that look sensitive or have another type. They need their own entry.
+- A new table blocks the export until you run `rowpull init` again.
 
-Names that repeat, such as `created_at`, need only one decision. `policy init` collects them in a `columns` section:
-
-```json
-{
-  "version": 1,
-  "columns": { "created_at": "keep", "updated_at": "keep" },
-  "tables": { "orders": { "id": "keep" } }
-}
-```
-
-- An entry of a table always wins over a rule.
-- A `keep` rule skips columns that look sensitive or have another type. They need their own entry.
-- A new table blocks the export until you run `policy init` again. Check what it prints.
+Run `rowpull policy check` in CI. It fails when the schema has a column without a decision.
 
 Before it writes anything, rowpull searches the output for values that the policy masks somewhere else, for example a customer's email inside a kept JSON column. If it finds one, it names the column and exports nothing. Mask that column too, or accept a harmless match for that column only:
 
@@ -92,20 +106,14 @@ Before it writes anything, rowpull searches the output for values that the polic
 
 The check finds exact copies only. A name that is partial or spelled differently is missed, and single names, short values and dates are not searched. It does not replace your review.
 
-Run `rowpull --help` for all masks and options.
+`rowpull help policy` lists all masks. `--policy FILE` uses a separate policy file instead.
 
 ## Relations without a foreign key
 
-Laravel polymorphic relations and plain id columns are invisible to MySQL. Without them a slice can be incomplete. rowpull warns when it sees such columns, but it never follows a guess. Let it write a draft, then check and edit it:
-
-```bash
-rowpull relations suggest > relations.json
-```
-
-Pass the file to every command with `--relations relations.json`:
+Laravel polymorphic relations and plain id columns are invisible to MySQL. Without them a slice can be incomplete. rowpull warns when it sees such columns, but it never follows a guess. `rowpull init` shows the likely ones and asks. They are stored in `rowpull.json`:
 
 ```json
-{
+"relations": {
   "polymorphic": [
     {
       "table": "comments",
@@ -118,7 +126,7 @@ Pass the file to every command with `--relations relations.json`:
 }
 ```
 
-`ignore` marks columns that you checked and that are no relations. Use `--strict-relations` in CI to turn the warning into an error.
+`ignore` marks columns that you checked and that are no relations. Use `--strict-relations` to turn the warning into an error. A separate file still works with `--relations FILE`.
 
 ## Limits
 
@@ -129,7 +137,7 @@ Pass the file to every command with `--relations relations.json`:
 - **MySQL 8 only.** MySQL 5.7 and MariaDB are untested and probably fail.
 - **Memory.** The whole slice is held in memory.
 - **Decimals inside JSON** can change form, for example `1.10` to `1.1`.
-- **The source server's query log** can contain the seed you type, key values used to find related rows, and a few kept values used in load checks. Other masked originals are not sent back. See "What the source server sees" in `rowpull --help`.
+- **The source server's query log** can contain the seed you type, key values used to find related rows, and a few kept values used in load checks. Other masked originals are not sent back. See "What the source server sees" in `rowpull help safety`.
 - **Stable masks can change after a MySQL upgrade.** This matters only if you set `ROWPULL_MASK_KEY` to get the same masks in every run.
 
 ## Other tools
@@ -146,6 +154,7 @@ Needs Go and Docker. All test data is fake.
 ```bash
 make up      # MySQL on 127.0.0.1:33306
 make test
+make demo    # the whole story, with fake data
 make down
 ```
 

@@ -162,6 +162,8 @@ type Table struct {
 	Unfollowable []Unfollowable
 	// HasInsertTrigger is set when an INSERT trigger is visible on the table.
 	HasInsertTrigger bool
+	// HasUpdateTrigger is the same for UPDATE.
+	HasUpdateTrigger bool
 }
 
 // Unfollowable is a foreign key to another database or to a hidden table.

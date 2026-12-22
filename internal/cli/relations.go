@@ -29,8 +29,8 @@ const (
 	suggestTotalTime = 5 * time.Minute
 )
 
-func parseRelationsArgs(args []string, getenv func(string) string) (config, error) {
-	cfg := config{command: "suggest"}
+func parseRelationsArgs(args []string) (settings, error) {
+	cfg := settings{command: "suggest"}
 	flags := flag.NewFlagSet("rowpull relations", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.Usage = func() {}
@@ -45,12 +45,6 @@ func parseRelationsArgs(args []string, getenv func(string) string) (config, erro
 	}
 	if command != "suggest" || flags.NArg() > 0 {
 		return cfg, errors.New("use 'rowpull relations suggest [--relations FILE]'")
-	}
-	if cfg.dsn == "" {
-		cfg.dsn = getenv("ROWPULL_DSN")
-	}
-	if cfg.dsn == "" {
-		return cfg, errNoSource
 	}
 	return cfg, nil
 }
@@ -141,7 +135,7 @@ func undeclared(found []relations.Finding, res *slice.Result) []relations.Findin
 
 // warnUndeclared tells the user that the slice may be incomplete. With strict it
 // returns an error instead of only a warning.
-func warnUndeclared(ctx context.Context, snap *source.Snapshot, sc *schema.Schema, rel relations.Config, res *slice.Result, strict bool, stderr io.Writer) error {
+func warnUndeclared(ctx context.Context, snap *source.Snapshot, sc *schema.Schema, rel relations.Config, res *slice.Result, strict bool, advice string, stderr io.Writer) error {
 	found, err := newTypeReader(ctx, snap, exportQueryTime, exportTotalTime).detect(sc, rel, stderr)
 	if err != nil {
 		return err
@@ -157,7 +151,7 @@ func warnUndeclared(ctx context.Context, snap *source.Snapshot, sc *schema.Schem
 	if more := len(open) - shownGuesses; more > 0 {
 		logf(stderr, "  and %d more", more)
 	}
-	logf(stderr, "run 'rowpull relations suggest' for the full list, then declare or ignore each of them in the relations file")
+	logf(stderr, "%s", advice)
 	if strict {
 		return fmt.Errorf("--strict-relations: %d possible relation(s) of this slice are neither declared nor ignored, nothing was exported", len(open))
 	}
@@ -166,7 +160,8 @@ func warnUndeclared(ctx context.Context, snap *source.Snapshot, sc *schema.Schem
 
 // runSuggest prints the list to stderr and the draft to stdout, so that the draft
 // can be sent to a file.
-func runSuggest(ctx context.Context, cfg config, stdout, stderr io.Writer) error {
+func runSuggest(ctx context.Context, cfg settings, env Env) error {
+	stdout, stderr := env.Stdout, env.Stderr
 	snap, sc, rel, err := connect(ctx, cfg)
 	if err != nil {
 		return err

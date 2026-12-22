@@ -35,7 +35,12 @@ func (a Added) String() string {
 // rule. A name that is undecided in several tables gets one rule with review
 // instead of many entries. Existing entries and rules are never changed, not even
 // wrong ones.
-func Merge(s *schema.Schema, p *Policy) []Added {
+func Merge(s *schema.Schema, p *Policy) []Added { return MergeTables(s, p, nil) }
+
+// MergeTables is Merge for the given tables and those that the policy lists
+// already. The others stay out of the policy, so they block. With nil it takes
+// all tables.
+func MergeTables(s *schema.Schema, p *Policy, only []string) []Added {
 	var added []Added
 	// What a rule covers now decides which type it stands for. Without this, many
 	// new tables could turn a rule for dates into a rule for text.
@@ -49,14 +54,16 @@ func Merge(s *schema.Schema, p *Policy) []Added {
 	sug := newSuggester(s, decisionsOf(resolved))
 	var fresh []string // Tables that the policy did not list.
 	for _, name := range s.TableNames() {
-		if _, ok := p.Tables[name]; ok {
+		if _, ok := p.Tables[name]; ok || only != nil && !slices.Contains(only, name) {
 			continue
 		}
 		p.Tables[name] = map[string]mask.Decision{}
 		fresh = append(fresh, name)
 		for i, c := range s.Tables[name].Columns {
 			ref := schema.ColumnRef{Table: s.Tables[name], Col: i}
-			if f, ok := stands[c.Name]; ok && !c.Generated && p.Columns[c.Name].Action == mask.Keep && f != family(c) {
+			f, ok := stands[c.Name]
+			turns := ok && p.Columns[c.Name].Action == mask.Keep && f != family(c)
+			if !c.Generated && (turns || p.hasRule(c.Name) && mask.Compatible(ref.Table, i, p.Columns[c.Name]) != nil) {
 				d := sug.suggest(ref)
 				p.set(name, c.Name, d)
 				added = append(added, Added{Table: name, Column: c.Name, Decision: d})
@@ -68,6 +75,9 @@ func Merge(s *schema.Schema, p *Policy) []Added {
 	undecided := map[string][]schema.ColumnRef{}
 	for _, name := range s.TableNames() {
 		t := s.Tables[name]
+		if _, listed := p.Tables[name]; !listed {
+			continue
+		}
 		for i, c := range t.Columns {
 			ref := schema.ColumnRef{Table: t, Col: i}
 			if c.Generated || resolved[ref].decided {

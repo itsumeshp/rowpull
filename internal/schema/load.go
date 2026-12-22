@@ -241,6 +241,8 @@ func loadTriggers(ctx context.Context, q Querier, database string, s *Schema) er
 		}
 		if t, ok := s.Tables[table]; ok && event == "INSERT" {
 			t.HasInsertTrigger = true
+		} else if ok && event == "UPDATE" {
+			t.HasUpdateTrigger = true
 		}
 		return nil
 	})

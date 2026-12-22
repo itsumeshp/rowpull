@@ -47,7 +47,12 @@ type Finding struct {
 	// Unmapped lists type values without a table that are safe to print.
 	Unmapped []string
 	Note     string
+	// Found and Checked count the sampled values, see Weigh.
+	Found, Checked int
 }
+
+// Proven reports whether every sampled value exists in the target.
+func (f Finding) Proven() bool { return f.Checked > 0 && f.Found == f.Checked }
 
 // Undeclared reports whether the finding should be declared or ignored. Columns
 // without any possible table are not worth a warning.
@@ -442,6 +447,7 @@ func (f *Finding) Weigh(evidence []Evidence) {
 		if e.Checked == 0 {
 			continue
 		}
+		f.Found, f.Checked = f.Found+e.Found, f.Checked+e.Checked
 		parts = append(parts, fmt.Sprintf("%d of %d sampled values exist in %s", e.Found, e.Checked, f.Targets[i].Table.Name))
 		if len(evidence) == 1 && e.Found*2 < e.Checked {
 			f.Status = Doubtful
