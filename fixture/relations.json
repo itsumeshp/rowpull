@@ -1,0 +1,26 @@
+{
+  "foreign_keys": [
+    {
+      "table": "audit_logs",
+      "columns": ["order_ref"],
+      "references": { "table": "orders", "columns": ["id"] }
+    },
+    {
+      "table": "audit_logs",
+      "columns": ["actor_id"],
+      "references": { "table": "users", "columns": ["id"] }
+    }
+  ],
+  "polymorphic": [
+    {
+      "table": "comments",
+      "type_column": "commentable_type",
+      "id_column": "commentable_id",
+      "types": {
+        "App\\Models\\Order": "orders",
+        "App\\Models\\Product": "products",
+        "App\\Models\\Comment": "comments"
+      }
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "tables": {
+    "addresses": {
+      "city": {"action": "fixed", "value": "Sample City"},
+      "id": "keep",
+      "line1": "street_address",
+      "user_id": "keep"
+    },
+    "audit_logs": {
+      "action": "keep",
+      "actor_id": "keep",
+      "id": "keep",
+      "order_ref": "keep"
+    },
+    "categories": {
+      "id": "keep",
+      "name": "keep",
+      "parent_id": "keep"
+    },
+    "comments": {
+      "body": "redact",
+      "commentable_id": "keep",
+      "commentable_type": "keep",
+      "id": "keep",
+      "user_id": "keep"
+    },
+    "coupons": {
+      "code": "keep",
+      "percent_off": "keep"
+    },
+    "order_events": {
+      "event": "keep",
+      "happened_at": "keep",
+      "order_id": "keep"
+    },
+    "order_items": {
+      "line_no": "keep",
+      "order_id": "keep",
+      "product_id": "keep",
+      "quantity": "keep",
+      "unit_price": "keep",
+      "variant_code": "keep"
+    },
+    "orders": {
+      "coupon_code": "keep",
+      "id": "keep",
+      "placed_at": "keep",
+      "shipping_address_id": "keep",
+      "subtotal": "keep",
+      "tax": "keep",
+      "user_id": "keep"
+    },
+    "payments": {
+      "amount": "keep",
+      "id": "keep",
+      "order_id": "keep",
+      "status": "keep"
+    },
+    "product_variants": {
+      "label": "keep",
+      "product_id": "keep",
+      "variant_code": "keep"
+    },
+    "products": {
+      "category_id": "keep",
+      "id": "keep",
+      "name": "keep",
+      "price": "keep",
+      "sku": "keep",
+      "specs": "keep"
+    },
+    "refunds": {
+      "amount": "keep",
+      "approved_by": "keep",
+      "id": "keep",
+      "payment_id": "keep"
+    },
+    "shipment_items": {
+      "line_no": "keep",
+      "order_id": "keep",
+      "shipment_id": "keep"
+    },
+    "shipments": {
+      "carrier": "keep",
+      "id": "keep",
+      "order_id": "keep"
+    },
+    "type_samples": {
+      "c_big": "keep",
+      "c_binary": "keep",
+      "c_bit1": "keep",
+      "c_bit10": "keep",
+      "c_bit64": "keep",
+      "c_blob": "redact",
+      "c_bool": "keep",
+      "c_char": "keep",
+      "c_date": {"action": "date_shift", "max_days": 180},
+      "c_datetime": "keep",
+      "c_dec": "keep",
+      "c_double": "keep",
+      "c_enum": "keep",
+      "c_float": "keep",
+      "c_json": "redact",
+      "c_latin1": "person_name",
+      "c_point": "keep",
+      "c_set": "keep",
+      "c_text": "redact",
+      "c_time": "keep",
+      "c_timestamp": "keep",
+      "c_ubig": "keep",
+      "c_varbinary": "hash",
+      "c_varchar": "hash",
+      "c_year": "keep",
+      "id": "keep",
+      "order_id": "keep",
+      "select": "keep",
+      "we`ird name": "keep"
+    },
+    "users": {
+      "api_token": "hash",
+      "created_at": {"action": "date_shift", "max_days": 30},
+      "date_of_birth": {"action": "date_shift", "max_days": 180},
+      "default_address_id": "keep",
+      "email": "email",
+      "id": "keep",
+      "last_ip": "hash",
+      "name": "person_name",
+      "phone": "phone",
+      "support_notes": "redact"
+    }
+  }
+}

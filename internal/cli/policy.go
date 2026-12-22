@@ -1,0 +1,185 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/itsumeshp/rowpull/internal/mask"
+	"github.com/itsumeshp/rowpull/internal/policy"
+	"github.com/itsumeshp/rowpull/internal/schema"
+	"github.com/itsumeshp/rowpull/internal/slice"
+)
+
+func parsePolicyArgs(args []string, getenv func(string) string) (config, error) {
+	var cfg config
+	flags := flag.NewFlagSet("rowpull policy", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.Usage = func() {}
+	flags.StringVar(&cfg.dsn, "dsn", "", "")
+	flags.StringVar(&cfg.policy, "policy", "", "")
+	flags.StringVar(&cfg.relations, "relations", "", "")
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		cfg.command, args = args[0], args[1:]
+	}
+	if err := flags.Parse(args); err != nil {
+		return cfg, err
+	}
+	if cfg.command != "init" && cfg.command != "check" || flags.NArg() > 0 {
+		return cfg, errors.New("use 'rowpull policy init --policy FILE' or 'rowpull policy check --policy FILE'")
+	}
+	if cfg.policy == "" {
+		return cfg, errors.New("--policy is required")
+	}
+	if cfg.dsn == "" {
+		cfg.dsn = getenv("ROWPULL_DSN")
+	}
+	if cfg.dsn == "" {
+		return cfg, errNoSource
+	}
+	return cfg, nil
+}
+
+func readPolicy(path string) (*policy.Policy, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read policy: %w", err)
+	}
+	p, err := policy.Parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("policy %s: %w", path, err)
+	}
+	return p, nil
+}
+
+func runPolicy(ctx context.Context, cfg config, stdout, stderr io.Writer) error {
+	p, err := readPolicy(cfg.policy)
+	created := cfg.command == "init" && errors.Is(err, fs.ErrNotExist)
+	if created {
+		p, err = policy.New(), nil
+	}
+	if err != nil {
+		return err
+	}
+	snap, sc, err := connect(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = snap.Close() }() // Read-only, nothing can be lost.
+	// Columns that the user cannot read are invisible. A policy without them
+	// would look complete.
+	if err := snap.CheckReadable(ctx, sc); err != nil {
+		return err
+	}
+	if cfg.command == "init" {
+		if err := initPolicy(cfg.policy, p, sc, created, stdout); err != nil {
+			return err
+		}
+	}
+	problems, err := policy.Check(ctx, snap, sc, p)
+	if err != nil {
+		return fmt.Errorf("check policy: %w", err)
+	}
+	for _, problem := range problems {
+		if _, err := fmt.Fprintln(stdout, problem); err != nil {
+			return err
+		}
+	}
+	switch {
+	case cfg.command == "init":
+		logf(stderr, "%d problem(s) left, check every suggestion before you trust the policy", len(problems))
+		return nil
+	case len(problems) > 0:
+		return fmt.Errorf("policy %s has %d problem(s)", cfg.policy, len(problems))
+	}
+	logf(stderr, "policy %s has a valid decision for every column of %d table(s)", cfg.policy, len(sc.Tables))
+	return nil
+}
+
+func initPolicy(path string, p *policy.Policy, sc *schema.Schema, created bool, stdout io.Writer) error {
+	added := policy.Merge(sc, p)
+	for _, a := range added {
+		if _, err := fmt.Fprintf(stdout, "added: %s.%s: %s\n", a.Table, a.Column, a.Decision.Action); err != nil {
+			return err
+		}
+	}
+	if len(added) == 0 && !created {
+		return nil // Leave the file alone, with the formatting of its author.
+	}
+	data, err := p.Format()
+	if err != nil {
+		return err
+	}
+	// What is written must be readable again and mean the same.
+	if again, err := policy.Parse(data); err != nil {
+		return fmt.Errorf("format policy: %w", err)
+	} else if text, err := again.Format(); err != nil || !bytes.Equal(text, data) {
+		return errors.New("format policy: the result does not read back the same")
+	}
+	mode := os.FileMode(0o644) // It holds decisions and no data.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	err = replaceFile(path, mode, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("write policy: %w", err)
+	}
+	return nil
+}
+
+// printMasks lists for each table of the slice what happens to its columns. It
+// prints names and actions only, also for fixed values.
+func printMasks(w io.Writer, res *slice.Result, sc *schema.Schema, pol *policy.Policy, open []policy.Problem) error {
+	if pol == nil {
+		_, err := fmt.Fprintln(w, "\nMASKING: none. Without --policy an export is refused, unless --unsafe-no-mask is given.")
+		return err
+	}
+	decisions := pol.Decisions(sc)
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "\nTABLE\tKEPT\tMASKED")
+	for _, tr := range res.Tables {
+		kept := 0
+		var masked []string
+		for i, c := range tr.Table.Columns {
+			d, ok := decisions[schema.ColumnRef{Table: tr.Table, Col: i}]
+			switch {
+			case ok && d.Action == mask.Keep:
+				kept++
+			case ok && d.Masks():
+				masked = append(masked, c.Name+"="+string(d.Action))
+			}
+		}
+		if len(masked) == 0 {
+			masked = []string{"-"}
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\n", tr.Table.Name, kept, strings.Join(masked, ", "))
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if len(open) == 0 {
+		_, err := fmt.Fprintln(w, "\nBLOCKING: nothing")
+		return err
+	}
+	_, _ = fmt.Fprintln(w, "\nBLOCKING:")
+	for _, p := range open {
+		if _, err := fmt.Fprintln(w, "  "+p.String()); err != nil {
+			return err
+		}
+	}
+	return nil
+}

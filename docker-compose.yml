@@ -1,0 +1,23 @@
+# Throwaway MySQL for the rowpull fixture. All data is fake and lives in memory.
+name: rowpull
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: rowpull-mysql
+    ports:
+      - "127.0.0.1:33306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: rowpull_throwaway
+      MYSQL_DATABASE: shop
+    tmpfs:
+      - /var/lib/mysql
+    volumes:
+      - ./fixture/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+      - ./fixture/data.sql:/docker-entrypoint-initdb.d/20-data.sql:ro
+      - ./fixture/reader.sql:/docker-entrypoint-initdb.d/30-reader.sql:ro
+    healthcheck:
+      # TCP on purpose: the init phase only listens on the socket.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 2s
+      timeout: 3s
+      retries: 60

@@ -1,0 +1,7 @@
+/.tmp/
+/bin/
+/rowpull
+*.test
+*.out
+.env
+.env.*
