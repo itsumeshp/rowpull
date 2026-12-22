@@ -151,7 +151,9 @@ func suggestGroup(before mask.Decisions, group []schema.ColumnRef) mask.Decision
 	review := mask.Decision{Action: mask.Review}
 	var found []mask.Decision
 	for _, ref := range group {
-		if d, ok := before[ref]; ok && d.Action != mask.Review && !slices.Contains(found, d) {
+		d, ok := before[ref]
+		d.AllowLeftovers = false // Accepted for one column, and never inherited.
+		if ok && d.Action != mask.Review && !slices.Contains(found, d) {
 			found = append(found, d)
 		}
 	}
@@ -321,12 +323,37 @@ func topicOf(ref schema.ColumnRef) string {
 	}
 	if len(words) == 1 && words[0] == "name" {
 		table := schema.Words(ref.Table.Name)
-		if len(table) > 0 && slices.Contains(people, table[len(table)-1]) {
+		if len(table) > 0 && (slices.Contains(people, table[len(table)-1]) || hasContact(ref.Table)) {
 			return "person"
 		}
 		return "unsure"
 	}
 	return ""
+}
+
+// hasContact reports whether a table holds an email address, a phone number or a
+// date of birth. Then its "name" is most likely the name of a person. It can also
+// be a company, but a mask that is not needed does no harm.
+func hasContact(t *schema.Table) bool {
+	return slices.ContainsFunc(t.Columns, func(c schema.Column) bool {
+		words := schema.Words(c.Name)
+		// The name must end with the topic: email_subject is no address.
+		is := func(topic string) bool {
+			padded := " " + strings.Join(words, " ")
+			for _, group := range topics {
+				if group.topic == topic && slices.ContainsFunc(strings.Split(group.phrases, ", "),
+					func(p string) bool {
+						return strings.HasSuffix(padded, " "+p) || strings.HasSuffix(padded, " "+p+" number")
+					}) {
+					return true
+				}
+			}
+			return false
+		}
+		text := c.Kind == schema.KindString && c.Enum == nil
+		return text && is("email") || (text || c.DataType == "bigint") && is("phone") ||
+			c.Kind == schema.KindTemporal && (is("birth") || strings.HasSuffix(" "+strings.Join(words, " "), " date of birth"))
+	})
 }
 
 // keyTopicOf is topicOf for keys and for columns with relations. There, words

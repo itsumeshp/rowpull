@@ -95,6 +95,13 @@ func runPolicy(ctx context.Context, cfg config, stdout, stderr io.Writer) error 
 			}
 		}
 	}
+	if cfg.command == "check" {
+		for _, column := range p.Leftovers() {
+			if _, err := fmt.Fprintf(stdout, "allow_leftovers: %s may hold originals of masked columns\n", column); err != nil {
+				return err
+			}
+		}
+	}
 	for _, problem := range problems {
 		if _, err := fmt.Fprintln(stdout, problem); err != nil {
 			return err

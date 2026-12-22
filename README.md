@@ -84,6 +84,14 @@ Names that repeat, such as `created_at`, need only one decision. `policy init` c
 - A `keep` rule skips columns that look sensitive or have another type. They need their own entry.
 - A new table blocks the export until you run `policy init` again. Check what it prints.
 
+Before it writes anything, rowpull searches the output for values that the policy masks somewhere else, for example a customer's email inside a kept JSON column. If it finds one, it names the column and exports nothing. Mask that column too, or accept a harmless match for that column only:
+
+```json
+"slug": { "action": "keep", "allow_leftovers": true }
+```
+
+The check finds exact copies only. A name that is partial or spelled differently is missed, and single names, short values and dates are not searched. It does not replace your review.
+
 Run `rowpull --help` for all masks and options.
 
 ## Relations without a foreign key
@@ -115,7 +123,7 @@ Pass the file to every command with `--relations relations.json`:
 ## Limits
 
 - **Masked is not anonymous.** Kept columns, ids and links between rows can still identify people.
-- **`keep` means copied as it is.** An email typed inside a kept text column is exported.
+- **`keep` means copied as it is.** An email typed inside a kept text column is exported, unless the same email is masked in another column of the slice.
 - **Suggestions are only a start.** They come from English column names. Review every line.
 - **Relation warnings are guesses.** They come from column names, so some relations are missed. No warning does not prove that a slice is complete.
 - **MySQL 8 only.** MySQL 5.7 and MariaDB are untested and probably fail.

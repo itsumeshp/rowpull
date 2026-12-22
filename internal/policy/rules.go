@@ -136,6 +136,19 @@ func (p *Policy) Coverage(s *schema.Schema) []Coverage {
 	return out
 }
 
+// Leftovers lists the columns that may hold originals of masked columns.
+func (p *Policy) Leftovers() []string {
+	var out []string
+	for _, table := range sortedKeys(p.Tables) {
+		for _, column := range sortedKeys(p.Tables[table]) {
+			if p.Tables[table][column].AllowLeftovers {
+				out = append(out, table+"."+column)
+			}
+		}
+	}
+	return out
+}
+
 // someTables shortens a list of table names.
 func someTables(names []string) string {
 	const shown = 3
