@@ -1,8 +1,16 @@
-# rowpull
+<p align="center">
+  <img src=".github/logo.svg" width="120" alt="rowpull logo: one row pulled out of a table, with its values hidden">
+</p>
 
-[![test](https://github.com/itsumeshp/rowpull/actions/workflows/test.yml/badge.svg)](https://github.com/itsumeshp/rowpull/actions/workflows/test.yml)
+<h1 align="center">rowpull</h1>
 
-**Copy one record from MySQL to your laptop, with everything it needs and with personal data hidden.**
+<p align="center">
+  <b>Copy one record from MySQL to your laptop, with everything it needs and with personal data hidden.</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/itsumeshp/rowpull/actions/workflows/test.yml"><img src="https://github.com/itsumeshp/rowpull/actions/workflows/test.yml/badge.svg" alt="test"></a>
+</p>
 
 ```bash
 rowpull orders:48213
