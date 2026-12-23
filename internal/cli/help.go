@@ -24,11 +24,13 @@ var helpTexts = map[string]string{"": helpMain, "policy": helpPolicy, "relations
 const helpMain = `rowpull copies one row, and everything it needs, out of a MySQL database.
 Personal data is masked first.
 
-  rowpull init orders:48213    set up once: answer a few questions, get rowpull.json
-  rowpull orders:48213         every day: write orders-48213.sql
+  rowpull orders:48213         copy order 48213 into orders-48213.sql
 
-Tell it where the data is:
+First tell it where the data is:
   export ROWPULL_DSN='user:password@tcp(host:3306)/database'
+
+The first time it shows what it found and asks one question. Enter hides everything
+that is personal or unclear. The answer is saved in rowpull.json.
 
 Examples:
   rowpull orders:48213 --load              put it into your local database
@@ -51,8 +53,8 @@ More help:
 
 const helpFlags = `Commands:
   rowpull <seed>                       export one row and what belongs to it
-  rowpull init [seed]                  create or continue rowpull.json. With a seed it
-                                       asks only about the tables around that row.
+  rowpull init [seed]                  only decide, and export nothing. Not needed before
+                                       an export. Without a seed it is about all tables.
                                        Without a terminal it writes suggestions and exits.
   rowpull policy check                 fail unless every column is decided (for CI)
   rowpull policy init --policy FILE    add undecided columns to a separate policy file
@@ -91,7 +93,11 @@ Flags of an export:
   --yes                With --load, do not ask. Needed without a terminal.
   --allow-same-server  With --load, allow another database on the MySQL server of the
                        source. Only for a source on this machine. --yes does not imply it.
-  --verbose            Print the details of each check
+  --verbose            Print the details of each check, and small notes
+
+On a terminal rowpull asks with menus and uses colour. NO_COLOR turns colour off, and
+TERM=dumb gives numbered questions. Without a terminal it never asks, and it refuses what
+nobody has decided.
 
 Exit codes: 0 success, 1 failure, 2 wrong usage.
 `
@@ -153,8 +159,8 @@ Decisions:
   - The entry of a table always wins.
   - A keep rule does not cover a column that 'rowpull init' would mask, or whose
     type differs from the others. Such a column needs its own entry.
-  - A new table is not covered. It blocks until 'rowpull init' has listed it. init
-    then prints which of its columns the rules decide. Check them.
+  - A new table is not covered. On a terminal the next export asks about it. Elsewhere it
+    blocks until 'rowpull init' has listed it and printed which columns the rules decide.
   - A new column in a listed table is covered at once if it fits a rule.
   'rowpull init' writes one review rule for a name that is undecided in several
   tables. 'policy check' prints how many columns each rule covers.
@@ -171,8 +177,8 @@ match is harmless, accept it for this one column, in "tables" only:
 - It finds whole values, in any case and with other punctuation. Phone numbers
   are compared by digits, UUIDs with or without dashes and as 16 bytes.
 - It does not look for single names, short text, numbers under 8 digits, dates
-  and encrypted values. They are equal by chance too often, or unreadable. The
-  export prints how many there were, --dry-run prints them for each column.
+  and encrypted values. They are equal by chance too often, or unreadable. With
+  --verbose an export prints how many there were, --dry-run prints them for each column.
 - It misses other spellings, parts of a value, and base64 or URL encoded text.
   It does not replace your review.
 It runs on your machine and sends nothing. It is off with --unsafe-no-mask.
@@ -223,9 +229,10 @@ What the source server sees:
 The source is only read, in one consistent snapshot. Status and warnings go to stderr.
 `
 
-const helpRelations = `Laravel polymorphic relations and plain id columns are invisible to MySQL. 'rowpull
-init' finds likely ones and asks. They are stored under "relations" in rowpull.json, or
-in a separate file for --relations, which replaces them:
+const helpRelations = `Laravel polymorphic relations and plain id columns are invisible to MySQL. The first
+export finds likely ones, checks them against the data and shows them. Press d to see the
+list. They are followed only after you confirm, and stored under "relations" in
+rowpull.json, or in a separate file for --relations, which replaces them:
   {
     "foreign_keys": [
       {"table": "audit_logs", "columns": ["actor_id"],

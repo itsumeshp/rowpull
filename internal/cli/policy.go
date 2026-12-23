@@ -69,7 +69,7 @@ func (c settings) loadPolicy(env Env) (*policy.Policy, string, error) {
 }
 
 func runPolicy(ctx context.Context, cfg settings, env Env) error {
-	stdout, stderr := env.Stdout, env.Stderr
+	stdout, stderr := io.Writer(cleaner{env.Stdout}), env.Stderr
 	p, name, err := cfg.loadPolicy(env)
 	created := cfg.command == "init" && errors.Is(err, fs.ErrNotExist)
 	if created {

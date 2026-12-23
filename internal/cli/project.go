@@ -17,6 +17,7 @@ import (
 type project struct {
 	*config.File
 	path string
+	name string // The path as seen from the current directory.
 	disk []byte // What the file held when it was last read or written, nil if new.
 }
 
@@ -29,10 +30,10 @@ func findProject(dir string) (*project, error) {
 	if !ok {
 		return nil, nil
 	}
-	return readProject(path)
+	return readProject(dir, path)
 }
 
-func readProject(path string) (*project, error) {
+func readProject(dir, path string) (*project, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
@@ -41,16 +42,18 @@ func readProject(path string) (*project, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return &project{File: f, path: path, disk: data}, nil
+	return &project{File: f, path: path, name: shorten(dir, path), disk: data}, nil
 }
 
 // newProject is a file that does not exist yet. In a git repository it belongs
 // to the root, where every folder below finds it.
 func newProject(dir string) *project {
-	if root, ok := config.RepoRoot(dir); ok {
-		dir = root
+	root, ok := config.RepoRoot(dir)
+	if !ok {
+		root = dir
 	}
-	return &project{File: config.New(), path: filepath.Join(dir, config.Name)}
+	path := filepath.Join(root, config.Name)
+	return &project{File: config.New(), path: path, name: shorten(dir, path)}
 }
 
 // save writes the file, unless somebody else has changed it in the meantime.

@@ -7,30 +7,28 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/itsumeshp/rowpull/internal/leak"
 	"github.com/itsumeshp/rowpull/internal/mask"
 	"github.com/itsumeshp/rowpull/internal/policy"
+	"github.com/itsumeshp/rowpull/internal/relations"
 	"github.com/itsumeshp/rowpull/internal/schema"
+	"github.com/itsumeshp/rowpull/internal/slice"
 	"github.com/itsumeshp/rowpull/internal/source"
+	"github.com/itsumeshp/rowpull/internal/ui"
 )
 
-// pageSize limits how many names one answer can decide, so that the whole list
-// is visible when somebody answers for all of it.
-const pageSize = 25
-
-// topicText says how a group of columns is asked about.
-var topicText = map[policy.Topic]struct {
+// topics says how a group of columns is described, in the order of the list.
+var topics = []struct {
+	topic      policy.Topic
 	title, why string
-	maskFirst  bool // Enter means mask. Keep is never a default.
-	keepAll    bool // All of them can be kept with one answer.
 }{
-	policy.Times: {"Times", "They say when something happened. A mask moves each by some days, so their order is lost.", false, true},
-	policy.Settings: {"Types, states and codes", "The app often needs the real value. Mask those that people fill in or that identify somebody.",
-		false, true},
-	policy.Labels:   {"Names and titles", "Harmless for a product, personal for a human. Not sure? Mask.", true, true},
-	policy.Files:    {"Links and files", "A path or address can contain a name or a secret token. Not sure? Mask.", true, true},
-	policy.Content:  {"Text and data", "They can hold anything that people typed. Not sure? Mask.", true, true},
-	policy.Personal: {"Probably personal", "The name suggests personal data, but no mask is clearly the right one.", true, false},
-	policy.Keys:     {"Columns that belong together", "Relations join them, so each group gets one answer.", false, false},
+	{policy.Personal, "Probably personal", "The name suggests personal data."},
+	{policy.Labels, "Names and titles", "Harmless for a product, personal for a human."},
+	{policy.Content, "Text and data", "It can hold anything that people typed."},
+	{policy.Files, "Links and files", "A path or address can contain a name or a secret token."},
+	{policy.Settings, "Types, states and codes", "The app often needs the real value. Make it visible unless people fill it in."},
+	{policy.Times, "Dates and times", "A hidden date moves by up to 180 days, so the order of events is lost."},
+	{policy.Keys, "Columns that belong together", "Links join them, so they change together."},
 }
 
 // oneOff connects for each evaluation. While somebody thinks about a question,
@@ -44,145 +42,6 @@ func (o oneOff) Eval(ctx context.Context, t *schema.Table, cols []int, rows [][]
 	}
 	defer func() { _ = snap.Close() }() // Read-only, nothing can be lost.
 	return snap.Eval(ctx, t, cols, rows, exprs)
-}
-
-// page is a group of questions that can be answered together.
-type page struct {
-	topic     policy.Topic
-	title     string
-	first     int // Number of the first question, from 0.
-	questions []policy.Question
-}
-
-func pages(questions []policy.Question) []page {
-	var out []page
-	for i := 0; i < len(questions); {
-		end := i + 1
-		for end < len(questions) && questions[end].Topic == questions[i].Topic {
-			end++
-		}
-		parts := (end - i + pageSize - 1) / pageSize
-		for part := range parts {
-			p := page{topic: questions[i].Topic, title: topicText[questions[i].Topic].title, first: i + part*pageSize}
-			p.questions = questions[p.first:min(p.first+pageSize, end)]
-			if parts > 1 {
-				p.title += fmt.Sprintf(", part %d of %d", part+1, parts)
-			}
-			out = append(out, p)
-		}
-		i = end
-	}
-	return out
-}
-
-// place is a position in the questions. item is -1 for the page as a whole.
-type place struct{ page, item int }
-
-// decider asks for all undecided columns of some tables. Every answer is saved
-// at once, so that stopping never loses one.
-type decider struct {
-	ask   *prompter
-	sc    *schema.Schema
-	proj  *project
-	ev    mask.Evaluator
-	pages []page
-	total int
-}
-
-// decide returns how many columns are still undecided. The error is errQuit or
-// errInterrupted when the user stops.
-func decide(ctx context.Context, ask *prompter, sc *schema.Schema, proj *project, tables []string, ev mask.Evaluator) error {
-	questions := proj.Policy.Questions(sc, tables)
-	d := &decider{ask: ask, sc: sc, proj: proj, ev: ev, pages: pages(questions), total: len(questions)}
-	return d.run(ctx)
-}
-
-func (d *decider) run(ctx context.Context) error {
-	type past struct {
-		at     place
-		policy *policy.Policy
-	}
-	var history []past
-	at := place{0, -1}
-	for at.page < len(d.pages) {
-		pg := d.pages[at.page]
-		if at.item < 0 && len(pg.questions) == 1 {
-			at.item = 0
-		}
-		answer, err := d.show(ctx, pg, at.item)
-		if err != nil {
-			return err
-		}
-		if answer == "quit" {
-			return errQuit
-		}
-		if answer == "back" {
-			if len(history) == 0 {
-				d.ask.say("  This is the first question.")
-				continue
-			}
-			last := history[len(history)-1]
-			history = history[:len(history)-1]
-			at, d.proj.Policy = last.at, last.policy
-			if err := d.proj.save(); err != nil {
-				return err
-			}
-			continue
-		}
-		before := past{at, d.proj.Policy.Clone()}
-		if answer == "one by one" {
-			history = append(history, before)
-			at.item = 0
-			continue
-		}
-		questions := pg.questions
-		if at.item >= 0 {
-			questions = questions[at.item : at.item+1]
-		}
-		if answer != "skip" {
-			problems, err := d.apply(ctx, questions, answer)
-			if err != nil {
-				return err
-			}
-			if len(problems) > 0 {
-				d.proj.Policy = before.policy
-				d.ask.say("  That does not work, nothing was changed:\n    %s", strings.Join(problems, "\n    "))
-				continue
-			}
-			if err := d.proj.save(); err != nil {
-				return err
-			}
-		}
-		history = append(history, before)
-		if at.item >= 0 && at.item+1 < len(pg.questions) {
-			at.item++
-		} else {
-			at = place{at.page + 1, -1}
-		}
-	}
-	return nil
-}
-
-// apply changes the policy and returns what is wrong with the result.
-func (d *decider) apply(ctx context.Context, questions []policy.Question, answer string) ([]string, error) {
-	before, err := broken(ctx, d.ev, d.sc, d.proj.Policy)
-	if err != nil {
-		return nil, err
-	}
-	for _, q := range questions {
-		if answer == "keep" {
-			d.proj.Policy.Answer(q, mask.Decision{Action: mask.Keep})
-			continue
-		}
-		for _, ref := range d.proj.Policy.AnswerMask(d.sc, q) {
-			d.ask.say("  No mask fits %s, so it stays undecided.", ref)
-		}
-	}
-	after, err := broken(ctx, d.ev, d.sc, d.proj.Policy)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(after, func(p string) bool { return slices.Contains(before, p) }), nil
 }
 
 // broken lists the problems that are more than a missing decision.
@@ -200,50 +59,501 @@ func broken(ctx context.Context, ev mask.Evaluator, sc *schema.Schema, pol *poli
 	return out, nil
 }
 
-func (d *decider) show(ctx context.Context, pg page, item int) (string, error) {
-	text := topicText[pg.topic]
-	number := fmt.Sprintf("%d of %d", pg.first+1+max(item, 0), d.total)
-	if item < 0 {
-		number = fmt.Sprintf("%d to %d of %d", pg.first+1, pg.first+len(pg.questions), d.total)
+// worse lists the problems that a changed policy adds.
+func worse(ctx context.Context, ev mask.Evaluator, sc *schema.Schema, before, after *policy.Policy) ([]string, error) {
+	old, err := broken(ctx, ev, sc, before)
+	if err != nil {
+		return nil, err
 	}
-	d.ask.say("\n[%s] %s\n  %s", number, pg.title, text.why)
-	questions := pg.questions
-	if item >= 0 {
-		questions = questions[item : item+1]
+	now, err := broken(ctx, ev, sc, after)
+	if err != nil {
+		return nil, err
 	}
-	width, typeWidth := 0, 0
+	return slices.DeleteFunc(now, func(p string) bool { return slices.Contains(old, p) }), nil
+}
+
+// proposal is everything that a person sees before the first answer. Nothing of
+// it is stored yet.
+type proposal struct {
+	sc        *schema.Schema
+	seed      *schema.Table // Nil when it is about all tables.
+	res       *slice.Result // Nil when it is about all tables.
+	links     []relations.Finding
+	relations relations.Config // With all links.
+	base      *policy.Policy   // Unclear columns are still undecided.
+	hidden    *policy.Policy   // Unclear columns are masked.
+	unclear   []policy.Question
+	named     []policy.Question // Masked because of their name, for the first time.
+	stuck     []schema.ColumnRef
+	decisions mask.Decisions // Of hidden.
+	examples  [][2]string
+}
+
+// propose reads the slice with all proven links and masks it. It closes the
+// connection, so no transaction waits for the user.
+func propose(ctx context.Context, cfg settings, env Env) (*proposal, error) {
+	g, err := gather(ctx, cfg, env)
+	if err != nil {
+		return nil, err
+	}
+	p := &proposal{links: g.proven, relations: cfg.project.Relations.Draft(g.proven)}
+	trial := *cfg.project
+	file := *cfg.project.File
+	file.Relations, trial.File = p.relations, &file
+	cfg.project = &trial
+	snap, sc, _, err := connect(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = snap.Close() }() // Read-only, nothing can be lost.
+	p.sc = sc
+	p.base = cfg.project.Policy.Clone()
+	added := policy.MergeTables(sc, p.base, g.tables)
+	// The type column of a link must stay readable, or the link is lost. A new file
+	// gets that from MergeTables, one from before the link was known does not.
+	current := p.base.Decisions(sc)
+	for _, r := range sc.Relations {
+		if ref := (schema.ColumnRef{Table: r.Child, Col: r.TypeCol}); r.Polymorphic() && current[ref].Action == mask.Review {
+			p.base.Set([]schema.ColumnRef{ref}, mask.Decision{Action: mask.Keep})
+		}
+	}
+	p.unclear = p.base.Questions(sc, g.tables)
+	p.named = newlyMasked(sc, added)
+	if p.hidden, p.stuck, err = hide(ctx, snap, sc, p.base, p.unclear); err != nil {
+		return nil, err
+	}
+	p.decisions = p.hidden.Decisions(sc)
+	if cfg.seed.Table == "" {
+		return p, nil
+	}
+	plan := mask.NewPlan(sc, p.decisions) // Before the first row is read.
+	table, key, err := seedKey(sc, cfg.seed)
+	if err != nil {
+		return nil, err
+	}
+	p.seed = table
+	if p.res, err = collect(ctx, snap, sc, cfg, table, key); err != nil {
+		return nil, err
+	}
+	if len(p.stuck) == 0 {
+		masked, err := plan.Apply(ctx, snap, cfg.masker, p.res)
+		if err != nil {
+			return nil, fmt.Errorf("nothing was exported: %w", err)
+		}
+		p.examples = examples(p.res, masked, p.decisions)
+	}
+	return p, nil
+}
+
+// hide masks the columns of all questions. stuck are those that no mask fits.
+func hide(ctx context.Context, ev mask.Evaluator, sc *schema.Schema, base *policy.Policy, questions []policy.Question) (*policy.Policy, []schema.ColumnRef, error) {
+	out := base.Clone()
+	var stuck []schema.ColumnRef
 	for _, q := range questions {
-		width, typeWidth = max(width, len(q.Column)), max(typeWidth, len(typeOf(q)))
+		stuck = append(stuck, out.AnswerMask(sc, q)...)
 	}
-	fits := false
+	problems, err := worse(ctx, ev, sc, base, out)
+	if err != nil || len(problems) == 0 {
+		return out, stuck, err
+	}
+	// One of them causes it, so go through them one by one.
+	out, stuck = base.Clone(), nil
 	for _, q := range questions {
-		would := "no mask fits"
-		if m, ok := policy.MaskFor(d.sc, q.Refs); ok {
-			would, fits = "mask: "+string(m.Action), true
-		} else if len(q.Refs) > 1 {
-			would, fits = "mask: by type", true
+		next := out.Clone()
+		left := next.AnswerMask(sc, q)
+		if problems, err = worse(ctx, ev, sc, out, next); err != nil {
+			return nil, nil, err
 		}
-		d.ask.say("    %-*s  %-*s  %-15s  in %s", width, q.Column, typeWidth, typeOf(q), would, tablesOf(q, item >= 0))
+		if len(problems) > 0 {
+			stuck = append(stuck, q.Refs...)
+			continue
+		}
+		out, stuck = next, append(stuck, left...)
 	}
-	fallback := ""
-	var options []option
-	if fits {
-		options = append(options, option{word: "mask"})
-		if text.maskFirst {
-			fallback = "mask"
+	return out, stuck, nil
+}
+
+// newlyMasked groups the masks that were chosen by name, so that somebody can
+// take one back.
+func newlyMasked(sc *schema.Schema, added []policy.Added) []policy.Question {
+	groups := sc.Groups()
+	isNew := map[schema.ColumnRef]bool{}
+	var order []schema.ColumnRef
+	for _, a := range added {
+		t := sc.Tables[a.Table]
+		if t == nil || a.Column == "" || !a.Decision.Masks() {
+			continue
+		}
+		if i, ok := t.ColumnIndex(a.Column); ok {
+			ref := schema.ColumnRef{Table: t, Col: i}
+			isNew[ref] = true
+			order = append(order, ref)
 		}
 	}
-	if item >= 0 || text.keepAll {
-		options = append(options, option{word: "keep"})
-	}
-	if item < 0 {
-		options[0].hint = "all"
-		if len(options) > 1 {
-			options[1].hint = "all"
+	var out []policy.Question
+	at := map[string]int{}
+	for _, ref := range order {
+		name := ref.Column().Name
+		if g := groups[ref]; g != nil {
+			// Related columns change together. If one was decided earlier, that stays.
+			if g[0] != ref && isNew[g[0]] || slices.ContainsFunc(g, func(r schema.ColumnRef) bool { return !isNew[r] }) {
+				continue
+			}
+			out = append(out, policy.Question{Column: name, Refs: g, Topic: policy.Personal})
+			continue
 		}
-		options = append(options, option{word: "one by one"})
+		if i, ok := at[name]; ok {
+			out[i].Refs = append(out[i].Refs, ref)
+			continue
+		}
+		at[name] = len(out)
+		out = append(out, policy.Question{Column: name, Refs: []schema.ColumnRef{ref}, Topic: policy.Personal})
 	}
-	return d.ask.choose(ctx, fallback, append(options, option{word: "skip"}, option{word: "back"}, option{word: "quit"})...)
+	slices.SortStableFunc(out, func(a, b policy.Question) int { return strings.Compare(a.Column, b.Column) })
+	return out
+}
+
+// examples picks masked values that show what hiding means. It returns only values
+// that differ from their original.
+func examples(original, masked *slice.Result, decisions mask.Decisions) [][2]string {
+	const most = 3
+	var out [][2]string
+	for _, action := range []mask.Action{mask.PersonName, mask.Email, mask.Phone, mask.StreetAddress} {
+		if found, ok := example(original, masked, decisions, action); ok && len(out) < most {
+			out = append(out, found)
+		}
+	}
+	return out
+}
+
+func example(original, masked *slice.Result, decisions mask.Decisions, action mask.Action) ([2]string, bool) {
+	for i, t := range masked.Tables {
+		for col := range t.Table.Columns {
+			ref := schema.ColumnRef{Table: t.Table, Col: col}
+			if decisions[ref].Action != action {
+				continue
+			}
+			for n, row := range t.Rows {
+				if v := row[col]; v.Valid && v.Data != "" && v.Data != original.Tables[i].Rows[n][col].Data {
+					return [2]string{ref.String(), v.Data}, true
+				}
+			}
+		}
+	}
+	return [2]string{}, false
+}
+
+// decide shows the proposal, asks one question, and stores the answer.
+func decide(ctx context.Context, cfg settings, env Env) error {
+	v := newView(env, cfg.verbose)
+	done := v.busy("Following the links of this record")
+	p, err := propose(ctx, cfg, env)
+	done()
+	if err != nil {
+		return err
+	}
+	if cfg.project.disk != nil && len(p.unclear)+len(p.named)+len(p.links)+len(p.stuck) == 0 {
+		return nil // Only 'rowpull init' can get here.
+	}
+	page := func() []ui.Line {
+		columns, rows := env.UI.Size()
+		return p.page(cfg, columns, rows)
+	}
+	env.UI.Print(page()...)
+
+	const (
+		all = iota
+		dates
+		choose
+		cancel
+	)
+	hideAll := "Hide everything unclear (recommended)"
+	if len(p.unclear) == 0 || len(cfg.project.Policy.Tables) > 0 {
+		hideAll = "Hide these columns (recommended)"
+	}
+	options := []ui.Option{{Label: hideAll, About: "Safe. Hidden dates move by up to 180 days, so their order is lost."}}
+	kinds := []int{all}
+	if slices.ContainsFunc(p.unclear, isTime) {
+		options = append(options, ui.Option{Label: "Same, but keep real dates", About: "Dates such as created_at stay real and in order. Birth dates stay hidden."})
+		kinds = append(kinds, dates)
+	}
+	options = append(options,
+		ui.Option{Label: "Choose columns myself", About: "Opens a list. Everything stays hidden until you make it visible."},
+		ui.Option{Label: "Cancel", About: "Nothing is written."})
+	kinds = append(kinds, choose, cancel)
+	menu := ui.Menu{Question: "How do you want to continue?", Options: options, Page: func() []ui.Line { return append(header(cfg), page()...) },
+		Details: func() (string, []ui.Line) {
+			columns, _ := env.UI.Size()
+			return "Details", p.details(columns)
+		}}
+	for {
+		at, err := env.UI.Ask(ctx, menu)
+		if err != nil {
+			return err
+		}
+		pol, rel := p.hidden, p.relations
+		switch kinds[at] {
+		case cancel:
+			return ui.ErrCancelled
+		case dates:
+			pol = p.hidden.Clone()
+			for _, q := range p.unclear {
+				if isTime(q) {
+					pol.Answer(q, mask.Decision{Action: mask.Keep})
+				}
+			}
+		case choose:
+			pol, rel, err = p.choose(ctx, cfg, env)
+			if errors.Is(err, ui.ErrCancelled) {
+				menu.Selected = at
+				continue
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if pol, err = p.settleStuck(ctx, env, pol); err != nil {
+			return err
+		}
+		if problems, err := worse(ctx, oneOff{cfg.dsn}, p.sc, p.base, pol); err != nil {
+			return err
+		} else if len(problems) > 0 {
+			return fmt.Errorf("these choices do not fit together, nothing was saved:\n  %s", strings.Join(problems, "\n  "))
+		}
+		return p.store(ctx, cfg, pol, rel)
+	}
+}
+
+func isTime(q policy.Question) bool {
+	return q.Topic == policy.Times && !slices.ContainsFunc(q.Refs, func(r schema.ColumnRef) bool { return r.Column().Kind != schema.KindTemporal })
+}
+
+// store saves the answers after it has checked the links against the source. A
+// link that does not fit would make the file unusable.
+func (p *proposal) store(ctx context.Context, cfg settings, pol *policy.Policy, rel relations.Config) error {
+	oldPolicy, oldRelations := cfg.project.Policy, cfg.project.Relations
+	cfg.project.Policy, cfg.project.Relations = pol, rel
+	snap, _, _, err := connect(ctx, cfg)
+	if err == nil {
+		_ = snap.Close() // Read-only, nothing can be lost.
+		err = cfg.project.save()
+	}
+	if err != nil {
+		cfg.project.Policy, cfg.project.Relations = oldPolicy, oldRelations
+	}
+	return err
+}
+
+// settleStuck asks about columns that no mask fits. Keeping them is never the
+// answer of Enter.
+func (p *proposal) settleStuck(ctx context.Context, env Env, pol *policy.Policy) (*policy.Policy, error) {
+	var left []schema.ColumnRef
+	decisions := pol.Decisions(p.sc)
+	for _, ref := range p.stuck {
+		if d, ok := decisions[ref]; !ok || d.Action == mask.Review {
+			left = append(left, ref)
+		}
+	}
+	if len(left) == 0 {
+		return pol, nil
+	}
+	lines := []ui.Line{nil, {{Style: ui.Warn, Text: "  ! "}, {Style: ui.Bold, Text: count(len(left), "column") + " cannot be hidden, because no mask fits:"}}}
+	for _, ref := range left {
+		lines = append(lines, ui.L("      "+ref.String()+"  ("+ref.Column().DataType+")"))
+	}
+	env.UI.Print(append(lines, nil)...)
+	at, err := env.UI.Ask(ctx, ui.Menu{Question: "Copy their real values?", Options: []ui.Option{
+		{Label: "No, cancel", About: "Nothing is written."}, {Label: "Yes, show the real values", About: "The choice is saved in rowpull.json."}}})
+	if err != nil {
+		return nil, err
+	}
+	if at == 0 {
+		return nil, ui.ErrCancelled
+	}
+	pol = pol.Clone()
+	pol.Set(left, mask.Decision{Action: mask.Keep})
+	return pol, nil
+}
+
+// page is the screen above the question.
+func (p *proposal) page(cfg settings, columns, rows int) []ui.Line {
+	var out []ui.Line
+	small := rows < 30
+	shown := p.examples
+	if small {
+		shown = shown[:min(2, len(shown))]
+	}
+	if p.res == nil {
+		out = append(out, nil, ui.Line{{Style: ui.Good, Text: "  ✓ "}, {Text: "Read " + count(len(p.sc.Tables), "table")}})
+	} else {
+		out = append(out, nil, ui.Line{{Style: ui.Good, Text: "  ✓ "}, {Text: "Found " + count(p.res.Total(), "linked row") + " in " + count(len(p.res.Tables), "table")}})
+		if !small {
+			out = append(out, nil)
+		}
+		// The rest of the screen, with the question, takes the other lines.
+		out = append(out, tree(p.res, p.seed).draw(columns-2, max(5, rows-19-len(p.examples)))...)
+	}
+	if n := len(p.links); n > 0 {
+		out = append(out, ui.S(ui.Dim, fmt.Sprintf("    also follows %s that MySQL does not know", count(n, "link"))))
+	}
+	total := 0
+	if p.res != nil {
+		total = maskedColumns(p.res, p.decisions)
+	} else {
+		for _, d := range p.decisions {
+			if d.Masks() {
+				total++
+			}
+		}
+	}
+	if total == 0 {
+		return append(out, nil, ui.L("  No column here looks personal or unclear, so nothing will be hidden."), nil)
+	}
+	if len(cfg.project.Policy.Tables) > 0 {
+		return append(out, append(p.fresh(columns), nil)...)
+	}
+	title := "Personal and unclear data that will be hidden"
+	out = append(out, nil, ui.S(ui.Bold, "  "+title))
+	if !small {
+		out = append(out, nil)
+	}
+	nameWidth := 0
+	for _, e := range shown {
+		nameWidth = max(nameWidth, min(columns/2-6, ui.Width(ui.Clean(e[0]))))
+	}
+	for _, e := range shown {
+		out = append(out, ui.Line{{Text: "    " + ui.Pad(ui.Cut(e[0], nameWidth), nameWidth)}, {Style: ui.Dim, Text: "  →  "}, {Style: ui.Good, Text: ui.Cut(e[1], columns-nameWidth-12)}})
+	}
+	if more := total - len(shown); more > 0 && len(shown) > 0 {
+		out = append(out, ui.S(ui.Dim, "    + "+count(more, "more column")))
+	} else if more > 0 {
+		out = append(out, ui.L("    "+count(more, "column")))
+	}
+	return append(out, nil)
+}
+
+// fresh lists what nobody has decided about yet, when there are older decisions.
+func (p *proposal) fresh(columns int) []ui.Line {
+	const most = 5
+	var names []string
+	for _, q := range slices.Concat(p.named, p.unclear) {
+		for _, ref := range q.Refs {
+			names = append(names, ref.String())
+		}
+	}
+	out := []ui.Line{nil, ui.S(ui.Bold, "  New columns that nobody has decided about. They will be hidden")}
+	for _, name := range names[:min(most, len(names))] {
+		out = append(out, ui.L("    "+ui.Cut(name, columns-6)))
+	}
+	if more := len(names) - most; more > 0 {
+		out = append(out, ui.S(ui.Dim, "    + "+count(more, "more column")))
+	}
+	return out
+}
+
+// details is the full information behind the first screen.
+func (p *proposal) details(columns int) []ui.Line {
+	var out []ui.Line
+	if p.res != nil {
+		out = append(out, ui.S(ui.Bold, "  Tables"), ui.S(ui.Dim, "  Each table appears once, below a table that led to it."), nil)
+		out = append(out, tree(p.res, p.seed).draw(columns-2, 0)...)
+		out = append(out, nil)
+	}
+	if len(p.links) > 0 {
+		out = append(out, ui.S(ui.Bold, "  Links that MySQL does not know"),
+			ui.S(ui.Dim, "  Guessed from names, and every sampled value exists in the other table."), nil)
+		for _, f := range p.links {
+			for i, part := range ui.Wrap(fmt.Sprintf("%s (%d of %d values)", f, f.Found, f.Checked), columns-10) {
+				indent := "    "
+				if i > 0 {
+					indent = "      "
+				}
+				out = append(out, ui.L(indent+part))
+			}
+		}
+		out = append(out, nil)
+	}
+	names := p.sc.TableNames()
+	if p.res != nil {
+		names = tableNames(p.res)
+	}
+	out = append(out, ui.S(ui.Bold, "  Columns"), nil)
+	for _, name := range names {
+		t := p.sc.Tables[name]
+		var hidden, visible []string
+		for i, c := range t.Columns {
+			if d := p.decisions[schema.ColumnRef{Table: t, Col: i}]; d.Masks() {
+				hidden = append(hidden, c.Name)
+			} else {
+				visible = append(visible, c.Name)
+			}
+		}
+		out = append(out, ui.L("    "+name))
+		for _, group := range []struct {
+			title string
+			names []string
+		}{{"hidden   ", hidden}, {"visible  ", visible}} {
+			for i, part := range ui.Wrap(strings.Join(group.names, ", "), columns-18) {
+				if i > 0 {
+					group.title = "         "
+				}
+				out = append(out, ui.Line{{Style: ui.Dim, Text: "      " + group.title}, {Text: part}})
+			}
+		}
+	}
+	return out
+}
+
+// choose opens the list of columns and links.
+func (p *proposal) choose(ctx context.Context, cfg settings, env Env) (*policy.Policy, relations.Config, error) {
+	var items []ui.Item
+	var questions []policy.Question
+	add := func(group, why string, q policy.Question, confirm bool) {
+		types := typeOf(q)
+		item := ui.Item{Group: group, Name: q.Column, About: types + " in " + tablesOf(q, false), Why: tablesOf(q, true) + ": " + why}
+		if confirm {
+			item.Confirm = q.Column + " looks personal. Copy its real values?"
+		}
+		items, questions = append(items, item), append(questions, q)
+	}
+	for _, q := range p.named {
+		add("Personal, found by name", "The name says that it is personal or secret.", q, true)
+	}
+	for _, t := range topics {
+		for _, q := range p.unclear {
+			if q.Topic == t.topic {
+				add(t.title, t.why, q, q.Personal || t.topic == policy.Personal)
+			}
+		}
+	}
+	for _, f := range p.links {
+		items = append(items, ui.Item{Group: "Links that MySQL does not know", Name: f.String(), On: true, States: [2]string{"skip", "follow"},
+			Why: fmt.Sprintf("%d of %d sampled values exist there. Without the link, the rows behind it are missing.", f.Found, f.Checked)})
+	}
+	if len(items) == 0 {
+		return p.hidden, p.relations, nil
+	}
+	items, err := env.UI.Choose(ctx, ui.List{Title: "Which columns may show real values?", Off: "hidden", On: "visible", Items: items})
+	if err != nil {
+		return nil, relations.Config{}, err
+	}
+	pol := p.hidden.Clone()
+	for i, q := range questions {
+		if items[i].On {
+			pol.Answer(q, mask.Decision{Action: mask.Keep})
+		}
+	}
+	var links []relations.Finding
+	rel := cfg.project.Relations
+	rel.Ignore = slices.Clone(rel.Ignore)
+	for i, f := range p.links {
+		if items[len(questions)+i].On {
+			links = append(links, f)
+		} else { // Said no, so nobody has to hear about it again.
+			rel.Ignore = append(rel.Ignore, relations.Ignore{Table: f.Child.Name, Columns: f.Child.ColumnNames(f.Cols)})
+		}
+	}
+	return pol, rel.Draft(links), nil
 }
 
 func typeOf(q policy.Question) string {
@@ -271,5 +581,77 @@ func tablesOf(q policy.Question, all bool) string {
 	return strings.Join(names, ", ")
 }
 
-// stopped tells what happens to the answers when the user leaves.
-func stopped(err error) bool { return errors.Is(err, errQuit) || errors.Is(err, errInterrupted) }
+// settleLeftovers asks what to do with visible columns that hold hidden values,
+// and stores the answer.
+func settleLeftovers(ctx context.Context, cfg settings, env Env, sc *schema.Schema, findings []leak.Finding) error {
+	lines := []ui.Line{nil, {{Style: ui.Warn, Text: "  ! CHECK THIS   "}, {Style: ui.Bold, Text: "A hidden value can still be read in another column."}}, nil}
+	columns, rows := env.UI.Size()
+	most := max(3, rows-16)
+	groups := sc.Groups()
+	pol := cfg.project.Policy
+	hidden := pol.Clone()
+	canHide := true
+	for i, f := range findings {
+		if i < most {
+			lines = append(lines, ui.L(ui.Cut(fmt.Sprintf("    %s shows a value of %s in %s", f.Column, strings.Join(f.Sources, ", "), count(f.Rows, "row")), columns-2)))
+		}
+		refs := []schema.ColumnRef{f.Column}
+		if g := groups[f.Column]; g != nil {
+			refs = g
+		}
+		if f.Action != mask.Keep || len(hidden.AnswerMask(sc, policy.Question{Column: f.Column.Column().Name, Refs: refs})) > 0 {
+			canHide = false
+		}
+	}
+	if more := len(findings) - most; more > 0 {
+		lines = append(lines, ui.S(ui.Dim, fmt.Sprintf("    + %d more", more)))
+	}
+	if canHide {
+		problems, err := worse(ctx, oneOff{cfg.dsn}, sc, pol, hidden)
+		if err != nil {
+			return err
+		}
+		canHide = len(problems) == 0
+	}
+	lines = append(lines, nil)
+	env.UI.Print(lines...)
+	it := "this column"
+	if len(findings) > 1 {
+		it = "these columns"
+	}
+	var options []ui.Option
+	if canHide {
+		options = append(options, ui.Option{Label: "Hide " + it + " too (recommended)", About: "Safe. The choice is saved in rowpull.json."})
+	} else {
+		options = append(options, ui.Option{Label: "Cancel", About: "rowpull has no mask that fits. Change the column in rowpull.json, or allow it."})
+	}
+	canAllow := !slices.ContainsFunc(findings, func(f leak.Finding) bool { return f.Action != mask.Keep })
+	if canAllow {
+		options = append(options, ui.Option{Label: "Leave it readable", About: "The real values go into the copy. Choose this only if they are harmless."})
+	}
+	if canHide {
+		options = append(options, ui.Option{Label: "Cancel", About: "Nothing is written."})
+	}
+	at, err := env.UI.Ask(ctx, ui.Menu{Question: "What should happen with " + it + "?", Options: options,
+		Page: func() []ui.Line { return append(header(cfg), lines...) }})
+	if err != nil {
+		return err
+	}
+	switch label := options[at].Label; {
+	case label == "Cancel":
+		return ui.ErrCancelled
+	case strings.HasPrefix(label, "Hide"):
+		cfg.project.Policy = hidden
+	default:
+		allowed := pol.Clone()
+		for _, f := range findings {
+			allowed.Set([]schema.ColumnRef{f.Column}, mask.Decision{Action: mask.Keep, AllowLeftovers: true})
+		}
+		cfg.project.Policy = allowed
+	}
+	if err := cfg.project.save(); err != nil {
+		cfg.project.Policy = pol
+		return err
+	}
+	return nil
+}

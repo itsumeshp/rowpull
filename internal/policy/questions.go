@@ -30,6 +30,8 @@ type Question struct {
 	Refs   []schema.ColumnRef // The undecided columns, never empty.
 	Rule   bool               // The answer goes to the rule for the name.
 	Topic  Topic
+	// Personal is set when a column of the question looks personal, whatever the topic.
+	Personal bool
 }
 
 // Clone returns an independent copy.
@@ -71,6 +73,7 @@ func (p *Policy) Questions(s *schema.Schema, only []string) []Question {
 				keys = append(keys, key)
 			}
 			byKey[key].Refs = append(byKey[key].Refs, ref)
+			byKey[key].Personal = byKey[key].Personal || topicFor(ref) == Personal
 			// One table can make a harmless name personal.
 			byKey[key].Topic = max(byKey[key].Topic, q.Topic)
 		}

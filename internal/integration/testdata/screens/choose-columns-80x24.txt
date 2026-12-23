@@ -1,0 +1,24 @@
+  Which columns may show real values?
+
+  Personal, found by name
+  ❯ ○ hidden   api_token                   char in users
+    ○ hidden   body                        text in comments
+    ○ hidden   date_of_birth               date in users
+    ○ hidden   email                       varchar in users
+    ○ hidden   last_ip                     varchar in users
+    ○ hidden   line1                       varchar in addresses
+    ○ hidden   name                        varchar in users
+    ○ hidden   phone                       varchar in users
+    ○ hidden   support_notes               text in users
+  Probably personal
+    ○ hidden   city                        varchar in addresses
+  Names and titles
+    ○ hidden   name                        varchar in categories, products
+    ○ hidden   label                       varchar in product_variants
+    ○ hidden   we`ird name                 varchar in type_samples
+  Text and data
+
+  users: The name says that it is personal or secret.
+
+
+  ↑↓ move · Space change · type to search · Enter finish · Esc back

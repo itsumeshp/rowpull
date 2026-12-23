@@ -16,7 +16,6 @@ import (
 
 	"github.com/itsumeshp/rowpull/internal/config"
 	"github.com/itsumeshp/rowpull/internal/dump"
-	"github.com/itsumeshp/rowpull/internal/leak"
 	"github.com/itsumeshp/rowpull/internal/load"
 	"github.com/itsumeshp/rowpull/internal/mask"
 	"github.com/itsumeshp/rowpull/internal/policy"
@@ -30,14 +29,20 @@ const shownOpen = 10
 
 // runExport is the daily command.
 func runExport(ctx context.Context, cfg settings, env Env) error {
-	stdout, stderr := env.Stdout, env.Stderr
+	stdout := io.Writer(cleaner{env.Stdout}) // For the tables of a dry run. SQL is written elsewhere.
 	detail := cfg.verbose || cfg.dryRun
+	v := newView(env, detail)
 	if cfg.project == nil && cfg.policy == "" && !cfg.unsafe && !cfg.dryRun {
-		return offerSetup(ctx, cfg, env) // Only with a terminal, see complete.
+		cfg.project = newProject(env.Dir) // Only with a terminal, see complete.
 	}
-	if cfg.project != nil && !cfg.projectSaid {
-		sayProject(cfg, env)
-		cfg.projectSaid = true
+	if !cfg.started {
+		cfg.started = true
+		if env.UI != nil {
+			env.UI.Print(header(cfg)...)
+		}
+		if cfg.project != nil && cfg.project.disk != nil {
+			sayProject(cfg, v)
+		}
 	}
 	if cfg.out != "" {
 		if err := checkOverwrite(cfg.out); err != nil {
@@ -49,12 +54,13 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 	if err != nil {
 		return err
 	}
-	var masker *mask.Masker
-	if pol != nil {
-		if masker, err = mask.NewMasker(cfg.maskKey); err != nil {
+	if pol != nil && cfg.masker == nil {
+		if cfg.masker, err = mask.NewMasker(cfg.maskKey); err != nil {
 			return err
 		}
 	}
+	working := v.busy("Reading the record")
+	defer func() { working() }()
 	var target *load.Target
 	if cfg.load {
 		if target, err = load.Open(ctx, cfg.localDSN); err != nil {
@@ -105,7 +111,8 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 			}
 		}
 		if err := policy.Errors(broken); err != nil {
-			return fmt.Errorf("policy %s does not match the schema, nothing was exported:\n%w", policyName, err)
+			return &stop{what: policyName + " does not fit the database.", why: "Nothing was exported. Correct these entries:\n" + err.Error(),
+				next: "rowpull policy check", plain: fmt.Errorf("policy %s does not match the schema, nothing was exported:\n%w", policyName, err)}
 		}
 		decisions = pol.Decisions(sc)
 		plan = mask.NewPlan(sc, decisions) // Before the first row is read.
@@ -119,55 +126,73 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 		return err
 	}
 
+	// An open decision only matters for the tables of this slice.
+	open = slices.DeleteFunc(open, func(p policy.Problem) bool {
+		return !slices.ContainsFunc(res.Tables, func(t slice.TableRows) bool { return p.Concerns(t.Table.Name) })
+	})
+	if len(open) > 0 && cfg.usesProject() && env.UI != nil && !cfg.dryRun && !cfg.decided {
+		closeSource()
+		working()
+		if err := decide(ctx, cfg, env); err != nil {
+			return err
+		}
+		cfg.decided = true
+		return runExport(ctx, cfg, env)
+	}
+
 	for _, w := range res.Warnings {
-		logf(stderr, "warning: %s", w)
+		short, minor := shortWarning(w)
+		if minor && env.UI != nil {
+			v.note(w)
+		} else {
+			v.warn("warning: "+w, short)
+		}
 	}
 	for _, t := range res.Truncations {
-		logf(stderr, "warning: TRUNCATED %s: %d parent row(s) have more than %d children, the rest was left out (raise --max-children)",
-			t.Relation.Label(), t.Parents, t.Limit)
+		v.warn(fmt.Sprintf("warning: TRUNCATED %s: %d parent row(s) have more than %d children, the rest was left out (raise --max-children)",
+			t.Relation.Label(), t.Parents, t.Limit), truncationText(t))
 	}
 	if res.DepthStopped > 0 {
-		logf(stderr, "note: depth limit %d reached, children of %d row(s) were not looked up", cfg.opts.Depth, res.DepthStopped)
+		v.note(fmt.Sprintf("note: depth limit %d reached, children of %d row(s) were not looked up", cfg.opts.Depth, res.DepthStopped))
 	}
 	if detail {
-		logf(stderr, "collected %d row(s) from %d table(s) with %d row lookup queries", res.Total(), len(res.Tables), snap.Queries())
+		v.note(fmt.Sprintf("collected %d row(s) from %d table(s) with %d row lookup queries", res.Total(), len(res.Tables), snap.Queries()))
 	}
+	command := cfg.exportCommand()
 	setup := settings{seed: cfg.seed}.initCommand()
 	advice := "run 'rowpull relations suggest' for the full list, then declare or ignore each of them in the relations file"
 	if cfg.project != nil && cfg.relations == "" {
 		advice = "run '" + setup + "' to accept or ignore them"
 	}
-	if err := warnUndeclared(ctx, snap, sc, rel, res, cfg.strict, advice, stderr); err != nil {
+	if err := warnUndeclared(ctx, snap, sc, rel, res, cfg.strict, advice, v); err != nil {
 		return err
 	}
 
-	// An open decision only matters for the tables of this slice.
-	open = slices.DeleteFunc(open, func(p policy.Problem) bool {
-		return !slices.ContainsFunc(res.Tables, func(t slice.TableRows) bool { return p.Concerns(t.Table.Name) })
-	})
 	if cfg.dryRun {
+		working()
+		v.flush()
 		if err := errors.Join(printPlan(stdout, res), printMasks(stdout, res, sc, pol, open)); err != nil {
 			return err
 		}
 	}
-	warnEncrypted(res, sc, pol, stderr)
+	warnEncrypted(res, sc, pol, v)
 	if len(open) > 0 {
-		if cfg.usesProject() && env.Interactive && !cfg.dryRun {
-			closeSource()
-			return decideNow(ctx, cfg, env, sc, res)
-		}
-		return blocked(cfg, open, detail, setup)
+		return blocked(cfg, open, detail, command)
 	}
 	if pol != nil {
 		original := res
-		if res, err = plan.Apply(ctx, snap, masker, res); err != nil {
+		if res, err = plan.Apply(ctx, snap, cfg.masker, res); err != nil {
 			return fmt.Errorf("nothing was exported: %w", err)
 		}
-		err := checkLeftovers(original, res, decisions, cfg.dryRun, detail, stdout, stderr)
+		err := checkLeftovers(original, res, decisions, cfg.dryRun, detail, stdout, v)
 		var left *leftoverError
-		if errors.As(err, &left) && cfg.usesProject() && env.Interactive && !cfg.dryRun {
+		if errors.As(err, &left) && cfg.usesProject() && env.UI != nil && !cfg.dryRun {
 			closeSource()
-			return settleLeftovers(ctx, cfg, env, sc, left.findings)
+			working()
+			if err := settleLeftovers(ctx, cfg, env, sc, left.findings); err != nil {
+				return err
+			}
+			return runExport(ctx, cfg, env)
 		}
 		if err != nil {
 			return err
@@ -178,9 +203,25 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 		return fmt.Errorf("nothing was exported: %w", err)
 	}
 	if cfg.dryRun {
+		v.flush()
 		return nil
 	}
 	closeSource()
+	working()
+	if env.UI != nil {
+		if target == nil || cfg.out != "" {
+			path, err := writeOutput(cfg, env, table, res, decisions)
+			if err != nil {
+				return err
+			}
+			showDone(cfg, env, v, res, decisions, pol != nil, path)
+		}
+		if target != nil {
+			return loadScreen(ctx, cfg, env, v, target, table, res, sc.Relations, related, decisions, pol != nil)
+		}
+		return nil
+	}
+	stderr := env.Stderr
 
 	masked := "nothing is masked"
 	if res.Masked {
@@ -200,8 +241,15 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 	if res.Masked {
 		logf(stderr, "note: masked is not anonymous. Kept columns hold original values and can still identify people.")
 	}
-	if err := writeOutput(cfg, env, table, res, decisions); err != nil {
+	path, err := writeOutput(cfg, env, table, res, decisions)
+	if err != nil {
 		return err
+	}
+	if path != "" {
+		logf(stderr, "wrote %s", shorten(env.Dir, path))
+		if line := ignoreLine(env, path); line != "" && cfg.out == "" {
+			logf(stderr, "tip: keep it out of git, add this line to .gitignore: %s", line)
+		}
 	}
 	if target != nil {
 		return loadLocal(ctx, cfg, env, target, res, sc.Relations, related)
@@ -217,15 +265,15 @@ func count(n int, what string) string {
 }
 
 // sayProject names the file and what is taken from it.
-func sayProject(cfg settings, env Env) {
-	name := shorten(env.Dir, cfg.project.path)
+func sayProject(cfg settings, v *view) {
+	name := cfg.project.name
 	switch {
 	case cfg.usesProject() && cfg.relations == "":
-		logf(env.Stderr, "using %s", name)
+		v.note("using " + name)
 	case cfg.usesProject():
-		logf(env.Stderr, "using the policy of %s, and the relations of %s", name, cfg.relations)
+		v.note("using the policy of " + name + ", and the relations of " + cfg.relations)
 	case cfg.relations == "":
-		logf(env.Stderr, "using only the relations of %s", name)
+		v.note("using only the relations of " + name)
 	}
 }
 
@@ -242,10 +290,11 @@ func maskedColumns(res *slice.Result, decisions mask.Decisions) int {
 }
 
 // blocked explains an export that waits for decisions.
-func blocked(cfg settings, open []policy.Problem, detail bool, setup string) error {
+func blocked(cfg settings, open []policy.Problem, detail bool, command string) error {
 	const text = "the policy has no final decision for this slice, %d still open, nothing was exported:\n%w"
 	if !cfg.usesProject() {
-		return fmt.Errorf(text, len(open), policy.Errors(open))
+		return &stop{what: "Some columns have no decision yet.", why: "Nothing was exported. Decide these in " + cfg.policy + ":\n" + policy.Errors(open).Error(),
+			plain: fmt.Errorf(text, len(open), policy.Errors(open))}
 	}
 	shown := open
 	if !detail && len(open) > shownOpen {
@@ -256,127 +305,33 @@ func blocked(cfg settings, open []policy.Problem, detail bool, setup string) err
 	if more := len(open) - len(shown); more > 0 {
 		lines += fmt.Sprintf("\n  and %d more (--verbose)", more)
 	}
-	return fmt.Errorf(text, len(open), errors.New(lines+"\nrun '"+setup+"' in a terminal to decide them"))
-}
-
-// offerSetup starts init when there is no rowpull.json yet.
-func offerSetup(ctx context.Context, cfg settings, env Env) error {
-	ok, err := env.prompts().yes(ctx, "There is no "+config.Name+" here yet, and nothing is exported without it. Set it up now?", true)
-	if err != nil || !ok {
-		if err == nil || errors.Is(err, errQuit) {
-			err = fmt.Errorf("nothing was exported. Run '%s' when you are ready", settings{seed: cfg.seed}.initCommand())
-		}
-		return err
-	}
-	cfg.command = "setup"
-	return runSetup(ctx, cfg, env)
-}
-
-// decideNow asks for the undecided columns of this slice and starts again.
-func decideNow(ctx context.Context, cfg settings, env Env, sc *schema.Schema, res *slice.Result) error {
-	tables := tableNames(res)
-	added := policy.MergeTables(sc, cfg.project.Policy, tables)
-	if err := cfg.project.save(); err != nil {
-		return err
-	}
-	describeAdded(env, added)
-	n := len(cfg.project.Policy.Questions(sc, tables))
-	if n > 0 {
-		ok, err := env.prompts().yes(ctx, fmt.Sprintf("\nThe tables of this record have %s without a decision, and nothing is exported before that. Decide now?", count(n, "column name")), true)
-		if err == nil && ok {
-			err = decide(ctx, env.prompts(), sc, cfg.project, tables, oneOff{cfg.dsn})
-		}
-		if err != nil && !stopped(err) {
-			return err
-		}
-		if n = len(cfg.project.Policy.Questions(sc, tables)); n > 0 || err != nil {
-			return fmt.Errorf("nothing was exported, %s left without a decision. Your answers are saved, run the command again to continue", count(n, "column name"))
-		}
-	}
-	return runExport(ctx, cfg, env)
-}
-
-// settleLeftovers asks what to do with kept columns that hold masked values, and
-// starts again.
-func settleLeftovers(ctx context.Context, cfg settings, env Env, sc *schema.Schema, findings []leak.Finding) error {
-	ask := env.prompts()
-	ev := oneOff{cfg.dsn}
-	groups := sc.Groups()
-	ask.say("\nNothing is exported yet. Values that are masked in one column are still readable in another (%d):", len(findings))
-	for _, f := range findings {
-		ask.say("\n  %s", f)
-		refs := []schema.ColumnRef{f.Column}
-		if g := groups[f.Column]; g != nil {
-			refs = g
-		}
-		var options []option
-		fallback := ""
-		if m, ok := policy.MaskFor(sc, refs); ok && f.Action == mask.Keep {
-			options, fallback = append(options, option{word: "mask", hint: "it too (" + string(m.Action) + ")"}), "mask"
-		}
-		if f.Action == mask.Keep {
-			options = append(options, option{word: "allow", hint: "(the values stay readable)"})
-		}
-		answer, err := ask.choose(ctx, fallback, append(options, option{word: "quit"})...)
-		if err != nil && !stopped(err) {
-			return err
-		}
-		if err != nil || answer == "quit" {
-			return errors.New("nothing was exported. Run the command again to continue")
-		}
-		before, err := broken(ctx, ev, sc, cfg.project.Policy)
-		if err != nil {
-			return err
-		}
-		old := cfg.project.Policy.Clone()
-		if answer == "allow" {
-			cfg.project.Policy.Set([]schema.ColumnRef{f.Column}, mask.Decision{Action: mask.Keep, AllowLeftovers: true})
-		} else {
-			cfg.project.Policy.AnswerMask(sc, policy.Question{Column: f.Column.Column().Name, Refs: refs})
-		}
-		after, err := broken(ctx, ev, sc, cfg.project.Policy)
-		if err != nil {
-			return err
-		}
-		if len(after) > len(before) {
-			cfg.project.Policy = old
-			return fmt.Errorf("nothing was exported, because that does not work for %s:\n  %s", f.Column, strings.Join(after, "\n  "))
-		}
-		if err := cfg.project.save(); err != nil {
-			return err
-		}
-	}
-	return runExport(ctx, cfg, env)
+	return &stop{what: "Some columns have no decision yet.", why: "An export would stop here:\n" + lines, next: command,
+		plain: fmt.Errorf(text, len(open), errors.New(lines+"\nrun '"+command+"' in a terminal to decide them"))}
 }
 
 // writeOutput sends the SQL to --out, to stdout, or to a file named after the
-// seed when stdout is a screen.
-func writeOutput(cfg settings, env Env, table *schema.Table, res *slice.Result, decisions mask.Decisions) error {
+// seed when stdout is a screen. It returns the path of the file, if any.
+func writeOutput(cfg settings, env Env, table *schema.Table, res *slice.Result, decisions mask.Decisions) (string, error) {
 	path := cfg.out
-	named := path != ""
 	switch {
-	case named:
+	case path != "":
 	case cfg.load:
-		return nil
-	case env.StdoutTerminal || cfg.toFile:
+		return "", nil
+	case env.StdoutTerminal:
 		path = filepath.Join(env.Dir, fileName(cfg.seed, table, decisions))
 	default:
 		if err := dump.Write(env.Stdout, res); err != nil {
-			return fmt.Errorf("write output: %w", err)
+			return "", fmt.Errorf("write output: %w", err)
 		}
-		return nil
+		return "", nil
 	}
 	if err := checkOverwrite(path); err != nil {
-		return err
+		return "", err
 	}
 	if err := writeFile(path, res); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
+		return "", fmt.Errorf("write %s: %w", path, err)
 	}
-	logf(env.Stderr, "wrote %s", shorten(env.Dir, path))
-	if !named {
-		suggestIgnore(env, path)
-	}
-	return nil
+	return path, nil
 }
 
 // checkOverwrite protects files that rowpull has not written.
@@ -434,22 +389,22 @@ func fileName(s seed.Seed, table *schema.Table, decisions mask.Decisions) string
 	return strings.Trim(clean[:min(len(clean), longest)]+fmt.Sprintf("-%x", sum[:4]), "-") + ".sql"
 }
 
-// suggestIgnore mentions .gitignore if git would pick the file up.
-func suggestIgnore(env Env, path string) {
+// ignoreLine returns the line for .gitignore if git would pick the file up.
+func ignoreLine(env Env, path string) string {
 	root, ok := config.RepoRoot(env.Dir)
 	if !ok {
-		return
+		return ""
 	}
 	var exit *exec.ExitError
 	err := exec.Command("git", "-C", root, "check-ignore", "-q", "--", path).Run()
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-		return // It is ignored, or git cannot tell.
+		return "" // It is ignored, or git cannot tell.
 	}
 	table, _, _ := strings.Cut(shorten(root, path), "-")
-	logf(env.Stderr, "tip: keep it out of git, add this line to .gitignore: /%s-*.sql", filepath.ToSlash(table))
+	return "/" + filepath.ToSlash(table) + "-*.sql"
 }
 
-// loadLocal writes the slice into the local database after a confirmation.
+// loadLocal writes the slice into the local database, without a terminal.
 func loadLocal(ctx context.Context, cfg settings, env Env, target *load.Target, res *slice.Result, declared []*schema.Relation, related bool) error {
 	stderr := env.Stderr
 	plan, err := target.Prepare(ctx, res)
@@ -464,16 +419,8 @@ func loadLocal(ctx context.Context, cfg settings, env Env, target *load.Target, 
 	existing := cfg.existing
 	if plan.Existing > 0 {
 		logf(stderr, "%s with the same key already there: %s", count(plan.Existing, "row"), strings.Join(plan.Tables, ", "))
-		if existing == load.Refuse && !env.Interactive {
-			return errors.New("nothing was loaded. Choose --existing skip to keep the local rows, or --existing replace to overwrite them")
-		}
 		if existing == load.Refuse {
-			answer, err := env.prompts().choose(ctx, "", option{word: "skip", hint: "(keep the local rows)"},
-				option{word: "replace", hint: "(overwrite them)"}, option{word: "quit"})
-			if err != nil || answer == "quit" {
-				return errors.Join(errors.New("nothing was loaded"), hideQuit(err))
-			}
-			existing = load.Existing(answer)
+			return errors.New("nothing was loaded. Choose --existing skip to keep the local rows, or --existing replace to overwrite them")
 		}
 	}
 	// Before the first write, and again inside the transaction.
@@ -485,30 +432,23 @@ func loadLocal(ctx context.Context, cfg settings, env Env, target *load.Target, 
 		logf(stderr, "warning: your triggers on %s will run. If the load fails, its rows are rolled back, but not what a trigger wrote to a table without transactions, such as MyISAM", triggers)
 	}
 	if !cfg.yes {
-		if !env.Interactive {
-			return errors.New("nothing was loaded. Without a terminal, --load needs --yes")
-		}
-		ok, err := env.prompts().yes(ctx, fmt.Sprintf("Load into %s: %s?", target.Database, plan.Counts(existing)), false)
-		if err != nil || !ok {
-			return errors.Join(errors.New("nothing was loaded"), hideQuit(err))
-		}
+		return errors.New("nothing was loaded. Without a terminal, --load needs --yes")
 	}
 	done, err := target.Load(ctx, res, plan, existing, declared)
-	switch {
-	case errors.Is(err, load.ErrCommitUnknown):
-		return fmt.Errorf("%w. Look at table %s in %s before you try again", err, cfg.seed.Table, target.Database)
-	case err != nil && triggers != "":
-		return fmt.Errorf("the load failed and its rows were rolled back, but what the triggers on %s wrote elsewhere may remain: %w", triggers, err)
-	case err != nil:
-		return fmt.Errorf("the load failed and its rows were rolled back: %w", err)
+	if err != nil {
+		return loadError(err, triggers, cfg, target)
 	}
 	logf(stderr, "loaded into %s: %s", target.Database, done)
 	return nil
 }
 
-func hideQuit(err error) error {
-	if errors.Is(err, errQuit) {
-		return nil
+// loadError says how much is certain after a failed load.
+func loadError(err error, triggers string, cfg settings, target *load.Target) error {
+	switch {
+	case errors.Is(err, load.ErrCommitUnknown):
+		return fmt.Errorf("%w. Look at table %s in %s before you try again", err, cfg.seed.Table, target.Database)
+	case triggers != "":
+		return fmt.Errorf("the load failed and its rows were rolled back, but what the triggers on %s wrote elsewhere may remain: %w", triggers, err)
 	}
-	return err
+	return fmt.Errorf("the load failed and its rows were rolled back: %w", err)
 }

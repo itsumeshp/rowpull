@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/itsumeshp/rowpull/internal/config"
@@ -20,6 +21,7 @@ import (
 	"github.com/itsumeshp/rowpull/internal/seed"
 	"github.com/itsumeshp/rowpull/internal/slice"
 	"github.com/itsumeshp/rowpull/internal/source"
+	"github.com/itsumeshp/rowpull/internal/ui"
 )
 
 // Exit codes.
@@ -36,39 +38,35 @@ const (
 
 // Env is what the command sees of the outside world.
 type Env struct {
-	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	Getenv         func(string) string
 	Dir            string // The current directory.
-	Interactive    bool   // Somebody can read stderr and type answers.
+	UI             *ui.UI // Somebody in front of a terminal, or nil.
 	StdoutTerminal bool   // Stdout is a screen, so SQL does not belong there.
-
-	ask *prompter
 }
 
-func (e Env) prompts() *prompter { return e.ask }
-
 type settings struct {
-	command     string // Empty for an export, or "setup", "init", "check" or "suggest".
-	policy      string
-	unsafe      bool
-	maskKey     string
-	dsn         string
-	out         string
-	toFile      bool // Without --out, write to a file even if stdout is no terminal.
-	dryRun      bool
-	verbose     bool
-	relations   string
-	strict      bool // Undeclared relations are an error.
-	seed        seed.Seed
-	opts        slice.Options
-	load        bool
-	localDSN    string
-	existing    load.Existing
-	yes         bool
-	sameServer  bool
-	project     *project // Nil without a rowpull.json.
-	projectSaid bool
+	command    string // Empty for an export, or "setup", "init", "check" or "suggest".
+	policy     string
+	unsafe     bool
+	maskKey    string
+	dsn        string
+	out        string
+	dryRun     bool
+	verbose    bool
+	relations  string
+	strict     bool // Undeclared relations are an error.
+	seed       seed.Seed
+	opts       slice.Options
+	load       bool
+	localDSN   string
+	existing   load.Existing
+	yes        bool
+	sameServer bool
+	project    *project     // Nil without a rowpull.json.
+	started    bool         // The header was shown.
+	decided    bool         // The user has just answered.
+	masker     *mask.Masker // Kept while questions are asked, so that examples stay true.
 }
 
 // usesProject reports whether the policy comes from rowpull.json.
@@ -86,9 +84,6 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdout,
 
 // RunEnv executes the command and returns the exit code.
 func RunEnv(ctx context.Context, args []string, env Env) int {
-	if env.Interactive {
-		env.ask = newPrompter(env.Stdin, env.Stderr)
-	}
 	if topic, ok := helpTopic(args); ok {
 		text, known := helpTexts[topic]
 		if !known {
@@ -102,16 +97,22 @@ func RunEnv(ctx context.Context, args []string, env Env) int {
 	}
 	cfg, err := parseArgs(args)
 	if err != nil {
-		logf(env.Stderr, "error: %v", err)
-		logf(env.Stderr, "run 'rowpull --help' for usage")
+		var s *stop
+		if env.UI != nil && !errors.As(err, &s) {
+			err = &stop{what: strings.ToUpper(err.Error()[:1]) + err.Error()[1:] + ".", next: "rowpull --help", plain: err}
+		}
+		fail(env, cfg, err)
+		if env.UI == nil {
+			logf(env.Stderr, "run 'rowpull --help' for usage")
+		}
 		return ExitUsage
 	}
 	if cfg.project, err = findProject(env.Dir); err != nil {
-		logf(env.Stderr, "error: %v", err)
+		fail(env, cfg, err)
 		return ExitFailure
 	}
 	if err := cfg.complete(env); err != nil {
-		logf(env.Stderr, "error: %v", err)
+		fail(env, cfg, err)
 		return ExitUsage
 	}
 	do := runExport
@@ -125,7 +126,10 @@ func RunEnv(ctx context.Context, args []string, env Env) int {
 		do = runPolicy
 	}
 	if err := do(ctx, cfg, env); err != nil {
-		logf(env.Stderr, "error: %v", err)
+		if ctx.Err() != nil {
+			err = errors.Join(ui.ErrInterrupted, err)
+		}
+		fail(env, cfg, err)
 		return ExitFailure
 	}
 	return ExitOK
@@ -133,7 +137,7 @@ func RunEnv(ctx context.Context, args []string, env Env) int {
 
 // logf writes to stderr. There is nowhere left to report a failure of that.
 func logf(w io.Writer, format string, args ...any) {
-	_, _ = fmt.Fprintf(w, "rowpull: "+format+"\n", args...)
+	_, _ = io.WriteString(w, "rowpull: "+ui.CleanLines(fmt.Sprintf(format, args...))+"\n")
 }
 
 func parseArgs(args []string) (settings, error) {
@@ -171,7 +175,11 @@ func parseArgs(args []string) (settings, error) {
 		return cfg, err
 	}
 	if len(seeds) != 1 {
-		return cfg, fmt.Errorf("expected exactly one seed such as orders:48213, got %d", len(seeds))
+		plain := fmt.Errorf("expected exactly one seed such as orders:48213, got %d", len(seeds))
+		if len(seeds) > 1 {
+			return cfg, plain
+		}
+		return cfg, &stop{what: "Which record do you want?", why: "Give a table and an id, for example order 48213:", next: "rowpull orders:48213", plain: plain}
 	}
 	if cfg.seed, err = seed.Parse(seeds[0]); err != nil {
 		return cfg, err
@@ -239,20 +247,24 @@ func (c *settings) complete(env Env) error {
 		c.dsn = env.Getenv(source)
 	}
 	if c.dsn == "" {
-		return fmt.Errorf("no source database given. Run: export %s='user:password@tcp(host:3306)/database'", source)
+		return noSource(source, c)
 	}
 	if c.load {
 		if c.localDSN = env.Getenv(local); c.localDSN == "" {
-			return fmt.Errorf("--load needs your local database. Run: export %s='user:password@tcp(127.0.0.1:3306)/database'", local)
+			return &stop{what: "rowpull does not know your local database yet.",
+				why:     "Tell it once in this terminal. The tables must exist, so run your migrations there first.",
+				example: setVariable(local, "user:password@tcp(127.0.0.1:3306)/database"),
+				next:    "rowpull " + quoteArg(c.seed.Table+":"+c.seed.Raw) + " --load",
+				plain:   fmt.Errorf("--load needs your local database. Run: export %s='user:password@tcp(127.0.0.1:3306)/database'", local)}
 		}
 	}
 	switch {
 	case c.command == "check" && c.policy == "" && c.project == nil:
 		return errors.New("--policy is required, because there is no " + config.Name + " here")
-	case c.command != "" || c.policy != "" || c.project != nil || c.unsafe || c.dryRun || env.Interactive:
+	case c.command != "" || c.policy != "" || c.project != nil || c.unsafe || c.dryRun || env.UI != nil:
 		return nil
 	}
-	return fmt.Errorf("refusing to export without a masking policy, and there is no %s here. Run 'rowpull init %s' in a terminal, "+
+	return fmt.Errorf("refusing to export without a masking policy, and there is no %s here. Run 'rowpull %s' in a terminal, "+
 		"or write a policy with 'rowpull policy init --policy policy.json'. To export the original data, pass --unsafe-no-mask",
 		config.Name, quoteArg(c.seed.Table+":"+c.seed.Raw))
 }

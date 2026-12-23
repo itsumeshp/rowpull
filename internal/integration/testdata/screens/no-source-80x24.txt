@@ -1,0 +1,8 @@
+
+  STOPPED   rowpull does not know where your data is yet.
+
+  Tell it once in this terminal, with a database user that can only read:
+
+    export ROWPULL_DSN='user:password@tcp(host:3306)/database'
+
+  Next:  rowpull orders:48213

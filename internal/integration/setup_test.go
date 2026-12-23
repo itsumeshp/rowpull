@@ -50,7 +50,16 @@ func open(database string) (*sql.DB, error) {
 	return db, nil
 }
 
-func TestMain(m *testing.M) { os.Exit(runAll(m)) }
+// binaryDir holds the binary that the terminal tests build, if they ran.
+var binaryDir string
+
+func TestMain(m *testing.M) {
+	code := runAll(m)
+	if binaryDir != "" {
+		_ = os.RemoveAll(binaryDir)
+	}
+	os.Exit(code)
+}
 
 func runAll(m *testing.M) int {
 	_ = mysql.SetLogger(&mysql.NopLogger{})

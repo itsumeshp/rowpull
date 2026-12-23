@@ -88,13 +88,13 @@ func (r *typeReader) values(t *schema.Table, col int) []string {
 }
 
 // detect runs relations.Detect with values from the source.
-func (r *typeReader) detect(sc *schema.Schema, rel relations.Config, stderr io.Writer) ([]relations.Finding, error) {
+func (r *typeReader) detect(sc *schema.Schema, rel relations.Config, note func(string)) ([]relations.Finding, error) {
 	found := relations.Detect(sc, rel, r.values)
 	if r.err != nil {
 		return nil, r.err
 	}
 	if len(r.skipped) > 0 {
-		logf(stderr, "note: reading the types in %s took too long, so some relations may not be recognised", strings.Join(r.skipped, ", "))
+		note("note: reading the types in " + strings.Join(r.skipped, ", ") + " took too long, so some relations may not be recognised")
 	}
 	return found, nil
 }
@@ -135,8 +135,8 @@ func undeclared(found []relations.Finding, res *slice.Result) []relations.Findin
 
 // warnUndeclared tells the user that the slice may be incomplete. With strict it
 // returns an error instead of only a warning.
-func warnUndeclared(ctx context.Context, snap *source.Snapshot, sc *schema.Schema, rel relations.Config, res *slice.Result, strict bool, advice string, stderr io.Writer) error {
-	found, err := newTypeReader(ctx, snap, exportQueryTime, exportTotalTime).detect(sc, rel, stderr)
+func warnUndeclared(ctx context.Context, snap *source.Snapshot, sc *schema.Schema, rel relations.Config, res *slice.Result, strict bool, advice string, v *view) error {
+	found, err := newTypeReader(ctx, snap, exportQueryTime, exportTotalTime).detect(sc, rel, v.note)
 	if err != nil {
 		return err
 	}
@@ -144,18 +144,41 @@ func warnUndeclared(ctx context.Context, snap *source.Snapshot, sc *schema.Schem
 	if len(open) == 0 {
 		return nil
 	}
-	logf(stderr, "warning: this slice may be INCOMPLETE. %d column(s) look like relations that nothing declares, and they were not followed:", len(open))
-	for _, f := range open[:min(shownGuesses, len(open))] {
-		logf(stderr, "  %s", f)
+	shown := shownGuesses
+	if v.ui != nil && v.verbose {
+		shown = len(open)
 	}
-	if more := len(open) - shownGuesses; more > 0 {
-		logf(stderr, "  and %d more", more)
+	lines := []string{fmt.Sprintf("warning: this slice may be INCOMPLETE. %d column(s) look like relations that nothing declares, and they were not followed:", len(open))}
+	for _, f := range open[:min(shown, len(open))] {
+		lines = append(lines, "  "+f.String())
 	}
-	logf(stderr, "%s", advice)
+	if more := len(open) - shown; more > 0 {
+		lines = append(lines, fmt.Sprintf("  and %d more", more))
+	}
+	if v.ui == nil {
+		for _, line := range append(lines, advice) {
+			logf(v.stderr, "%s", line)
+		}
+	} else {
+		v.warn("", fmt.Sprintf("Maybe incomplete: %s to other tables, but nothing declares them, so their rows are not here. "+
+			"--verbose lists them.", looksLike(len(open))))
+		if v.verbose {
+			for _, line := range lines[1:] {
+				v.note(strings.TrimSpace(line))
+			}
+		}
+	}
 	if strict {
 		return fmt.Errorf("--strict-relations: %d possible relation(s) of this slice are neither declared nor ignored, nothing was exported", len(open))
 	}
 	return nil
+}
+
+func looksLike(n int) string {
+	if n == 1 {
+		return "1 column looks like a link"
+	}
+	return fmt.Sprintf("%d columns look like links", n)
 }
 
 // runSuggest prints the list to stderr and the draft to stdout, so that the draft
@@ -172,7 +195,7 @@ func runSuggest(ctx context.Context, cfg settings, env Env) error {
 		return err
 	}
 	reader := newTypeReader(ctx, snap, suggestQueryTime, suggestTotalTime)
-	found, err := reader.detect(sc, rel, stderr)
+	found, err := reader.detect(sc, rel, func(text string) { logf(stderr, "%s", text) })
 	if err != nil {
 		return err
 	}

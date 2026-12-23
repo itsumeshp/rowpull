@@ -4,10 +4,32 @@
 
 Copy one MySQL row, and everything it needs, to your local database. Personal data is masked first.
 
-```bash
-rowpull init orders:48213    # once: answer a few questions
-rowpull orders:48213         # every day: writes orders-48213.sql
+```console
+$ rowpull orders:48213
+
+  ROWPULL   shop → orders 48213
+
+  ✓ Found 37 linked rows in 15 tables
+    orders 1
+    ├─ order_items 3
+    │  ├─ products 3 ── categories 4
+    │  └─ shipment_items 2, product_variants 2
+    + 9 more tables
+    also follows 1 link that MySQL does not know
+
+  Personal and unclear data that will be hidden
+    users.name   →  Sigase Narupigi
+    users.email  →  u2twldtjr6fzw3q56@example.test
+    + 34 more columns
+
+  How do you want to continue?
+  ❯ Hide everything unclear (recommended)
+    Same, but keep real dates
+    Choose columns myself
+    Cancel
 ```
+
+Press Enter, and `orders-48213.sql` is there.
 
 A customer reports a bug in order 48213. Your local data is fake, so you can't reproduce it. A full production dump is large and full of personal data. rowpull gives you that order with its customer, items, products and payments, and nothing else.
 
@@ -16,7 +38,7 @@ A customer reports a bug in order 48213. Your local data is fake, so you can't r
 ## How it works
 
 1. **Collect.** Start at your row. Follow its children down to a limit, then follow every parent, so no reference is left broken.
-2. **Check.** Stop unless every column in those tables has a reviewed decision.
+2. **Check.** Stop unless every column in those tables has a decision.
 3. **Mask.** Replace the columns you chose. Equal values get equal masks, so joins still work.
 4. **Write.** Produce one SQL file that loads into an empty copy of your schema.
 
@@ -40,26 +62,24 @@ Connect with a user that can only read, and use a replica if you have one.
 export ROWPULL_DSN='reader:password@tcp(db.example.com:3306)/shop'
 ```
 
-**1. Set up once.** Start with a record you need. rowpull asks only about the tables around it.
-
-```bash
-rowpull init orders:48213
-```
-
-It groups similar columns. In our tests with Monica and BookStack, one record took eight or nine answers. Enter picks the safe answer, which is always to mask. It never keeps an unclear column unless you say so. You can stop at any time and continue later with the same command.
-
-The answers go into `rowpull.json`. It holds no data and no password, so commit it for your team.
-
-**2. Export.**
+**1. Export a record.**
 
 ```bash
 rowpull orders:48213              # writes orders-48213.sql
 rowpull orders:48213 --dry-run    # only shows what would be copied and masked
 ```
 
-If a table has a new column, rowpull stops and asks about that one.
+The first time, rowpull shows what it found and asks one question:
 
-**3. Load it into your local database.** The tables must exist, so run your migrations first.
+- **Hide everything unclear.** The safe answer, and the one that Enter picks. Hidden dates move by up to 180 days, so their order is lost.
+- **Same, but keep real dates.** Dates such as `created_at` stay real. Birth dates stay hidden.
+- **Choose columns myself.** A list to make single columns visible. What you don't touch stays hidden.
+
+The answer goes into `rowpull.json`. It holds no data and no password, so commit it for your team. Later exports ask nothing. If a table has a new column, rowpull asks about that one.
+
+In a pipe or in CI, rowpull never asks. It refuses to export until every column is decided.
+
+**2. Load it into your local database.** The tables must exist, so run your migrations first.
 
 ```bash
 export ROWPULL_LOCAL_DSN='root:password@tcp(127.0.0.1:3306)/shop_local'
@@ -94,11 +114,11 @@ To see all of this with fake data, run `make up` and `make demo`.
 - `review` means undecided, and it blocks the export.
 - `columns` holds one decision for a name in all listed tables. An entry of a table always wins.
 - A `keep` in `columns` skips columns that look sensitive or have another type. They need their own entry.
-- A new table blocks the export until you run `rowpull init` again.
+- A new table is not covered. rowpull asks about it, or refuses to export when there is no terminal.
 
 Run `rowpull policy check` in CI. It fails when the schema has a column without a decision.
 
-Before it writes anything, rowpull searches the output for values that the policy masks somewhere else, for example a customer's email inside a kept JSON column. If it finds one, it names the column and exports nothing. Mask that column too, or accept a harmless match for that column only:
+Before it writes anything, rowpull searches the output for values that the policy masks somewhere else, for example a customer's email inside a kept JSON column. If it finds one, it names the column, exports nothing, and asks what to do. Mask that column too, or accept a harmless match for that column only:
 
 ```json
 "slug": { "action": "keep", "allow_leftovers": true }
@@ -110,7 +130,7 @@ The check finds exact copies only. A name that is partial or spelled differently
 
 ## Relations without a foreign key
 
-Laravel polymorphic relations and plain id columns are invisible to MySQL. Without them a slice can be incomplete. rowpull warns when it sees such columns, but it never follows a guess. `rowpull init` shows the likely ones and asks. They are stored in `rowpull.json`:
+Laravel polymorphic relations and plain id columns are invisible to MySQL. Without them a slice can be incomplete. rowpull warns when it sees such columns, but it never follows a guess without your answer. The first export lists links that the data confirms (press `d`), and follows them after you continue. They are stored in `rowpull.json`:
 
 ```json
 "relations": {
@@ -145,7 +165,7 @@ Laravel polymorphic relations and plain id columns are invisible to MySQL. Witho
 - [Jailer](https://github.com/Wisser/Jailer) is mature, supports many databases and has a desktop app. Choose it if you need more control than rowpull gives.
 - [Greenmask](https://github.com/GreenmaskIO/greenmask) is a strong choice for PostgreSQL.
 
-rowpull aims to be the small one: one command, MySQL first, and no export until you have reviewed the columns.
+rowpull aims to be the small one: one command, MySQL first, and no export until every column has a decision.
 
 ## Develop
 

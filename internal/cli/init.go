@@ -16,6 +16,7 @@ import (
 	"github.com/itsumeshp/rowpull/internal/seed"
 	"github.com/itsumeshp/rowpull/internal/slice"
 	"github.com/itsumeshp/rowpull/internal/source"
+	"github.com/itsumeshp/rowpull/internal/ui"
 )
 
 // maxRounds ends the search for relations. Each round follows the relations of
@@ -45,96 +46,42 @@ func parseInitArgs(args []string) (settings, error) {
 	return cfg, checkLimits(cfg.opts)
 }
 
-// runSetup is 'rowpull init'.
+// runSetup is 'rowpull init'. On a terminal it is the first half of an export.
 func runSetup(ctx context.Context, cfg settings, env Env) error {
-	proj := cfg.project
-	if proj == nil {
-		proj = newProject(env.Dir)
-		cfg.project = proj
+	created := cfg.project == nil
+	if created {
+		cfg.project = newProject(env.Dir)
 	}
-	name := shorten(env.Dir, proj.path)
-	verb := "using"
-	if proj.disk == nil {
-		verb = "creating"
-	}
-	logf(env.Stderr, "%s %s", verb, name)
-	if env.Interactive && cfg.seed.Table == "" {
+	name := shorten(env.Dir, cfg.project.path)
+	if env.UI != nil {
 		var err error
-		if cfg.seed, err = askSeed(ctx, env.prompts()); err != nil {
-			return endSetup(env, cfg, err)
-		}
-	}
-
-	seen := map[string]bool{}
-	g, err := gather(ctx, cfg, env, seen)
-	if err != nil {
-		return err
-	}
-	// An answer can bring in more tables, and those can have links as well.
-	for env.Interactive && len(g.proven)+len(g.unsure) > 0 {
-		if err := askRelations(ctx, cfg, env, g); err != nil {
-			return endSetup(env, cfg, err)
-		}
-		for _, f := range append(g.proven, g.unsure...) {
-			seen[f.String()] = true
-		}
-		if g, err = gather(ctx, cfg, env, seen); err != nil {
+		if cfg.masker, err = mask.NewMasker(cfg.maskKey); err != nil {
 			return err
 		}
+		env.UI.Print(header(cfg)...)
+		if err := decide(ctx, cfg, env); err != nil {
+			return err
+		}
+		env.UI.Print(nil, ui.Line{{Style: ui.Good, Text: "  ✓ SAVED   "}, {Style: ui.Bold, Text: name}}, nil)
+		if cfg.seed.Table != "" {
+			env.UI.PrintWhole(ui.Line{{Style: ui.Bold, Text: "  Next:  "}, {Style: ui.Accent, Text: "rowpull " + quoteArg(cfg.seed.Table+":"+cfg.seed.Raw)}}, nil)
+		}
+		return nil
 	}
-	added := policy.MergeTables(g.sc, proj.Policy, g.tables)
-	if err := proj.save(); err != nil {
-		return err
+	if created {
+		logf(env.Stderr, "creating %s", name)
+	} else {
+		logf(env.Stderr, "using %s", name)
 	}
-	if !env.Interactive {
-		return reportSetup(cfg, env, g, added)
-	}
-	describeAdded(env, added)
-	if err := decide(ctx, env.prompts(), g.sc, proj, g.tables, oneOff{cfg.dsn}); err != nil {
-		return endSetup(env, cfg, err)
-	}
-	left := len(proj.Policy.Questions(g.sc, g.tables))
-	bad, err := broken(ctx, oneOff{cfg.dsn}, g.sc, proj.Policy)
+	g, err := gather(ctx, cfg, env)
 	if err != nil {
 		return err
 	}
-	if len(bad) > 0 {
-		return fmt.Errorf("%s has entries that do not fit the database and block every export, please correct them:\n  %s", name, strings.Join(bad, "\n  "))
+	added := policy.MergeTables(g.sc, cfg.project.Policy, g.tables)
+	if err := cfg.project.save(); err != nil {
+		return err
 	}
-	logf(env.Stderr, "saved %s. It holds no data and no password, so commit it.", name)
-	if left > 0 {
-		logf(env.Stderr, "%d column name(s) are still undecided and block exports. Run '%s' to decide them.", left, cfg.initCommand())
-		return nil
-	}
-	if cfg.seed.Table == "" {
-		logf(env.Stderr, "next: rowpull orders:48213, with a table and id of your own")
-		return nil
-	}
-	export, err := env.prompts().yes(ctx, "\nExport "+cfg.seed.Table+":"+cfg.seed.Raw+" now?", true)
-	if err != nil || !export {
-		return endSetup(env, cfg, err)
-	}
-	cfg.command, cfg.toFile = "", true
-	return runExport(ctx, cfg, env)
-}
-
-// endSetup handles an answer that was not given.
-func endSetup(env Env, cfg settings, err error) error {
-	switch {
-	case err == nil:
-		logf(env.Stderr, "next: rowpull %s", quoteArg(cfg.seed.Table+":"+cfg.seed.Raw))
-		return nil
-	case stopped(err):
-		if cfg.project.disk != nil {
-			logf(env.Stderr, "your answers are saved in %s. Continue with '%s'.", shorten(env.Dir, cfg.project.path), cfg.initCommand())
-		} else {
-			logf(env.Stderr, "stopped, nothing was saved")
-		}
-		if errors.Is(err, errQuit) {
-			return nil
-		}
-	}
-	return err
+	return reportSetup(cfg, env, g, added)
 }
 
 func (c settings) initCommand() string {
@@ -152,21 +99,6 @@ func quoteArg(arg string) string {
 	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }
 
-func askSeed(ctx context.Context, ask *prompter) (seed.Seed, error) {
-	ask.say("\nWhich record do you need first? rowpull then asks only about the tables around it.")
-	for {
-		text, err := ask.line(ctx, "  Table and id, such as orders:48213 (Enter = all tables) >")
-		if err != nil || text == "" {
-			return seed.Seed{}, err
-		}
-		s, err := seed.Parse(text)
-		if err == nil {
-			return s, nil
-		}
-		ask.say("  %v", err)
-	}
-}
-
 // gathered is what the source says before any question.
 type gathered struct {
 	sc     *schema.Schema // With the relations of the project.
@@ -177,8 +109,7 @@ type gathered struct {
 
 // gather finds the tables and the relations to ask about. It closes the
 // connection, so no transaction waits for the user.
-// Links in seen were asked about before, so they are left out.
-func gather(ctx context.Context, cfg settings, env Env, seen map[string]bool) (*gathered, error) {
+func gather(ctx context.Context, cfg settings, env Env) (*gathered, error) {
 	snap, sc, rel, err := connect(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -210,7 +141,7 @@ func gather(ctx context.Context, cfg settings, env Env, seen map[string]bool) (*
 			}
 			reader.cache = map[schema.ColumnRef][]string{}
 		}
-		found, err := reader.detect(sc, rel, env.Stderr)
+		found, err := reader.detect(sc, rel, newView(env, cfg.verbose).note)
 		if err != nil {
 			return nil, err
 		}
@@ -225,7 +156,7 @@ func gather(ctx context.Context, cfg settings, env Env, seen map[string]bool) (*
 		g.unsure = nil
 		more := false
 		for _, f := range found {
-			if !f.Undeclared() || seen[f.String()] {
+			if !f.Undeclared() {
 				continue
 			}
 			if w, ok := weighed[f.String()]; ok {
@@ -250,142 +181,22 @@ func gather(ctx context.Context, cfg settings, env Env, seen map[string]bool) (*
 	return g, nil
 }
 
-// askRelations stores the relations that the user accepts, each one at once.
-func askRelations(ctx context.Context, cfg settings, env Env, g *gathered) error {
-	ask := env.prompts()
-	if len(g.proven) > 0 {
-		ask.say("\nLinks between tables that MySQL does not know (%d). Every sampled value exists in the other table.", len(g.proven))
-		for _, f := range g.proven {
-			ask.say("    %s  (%d of %d)", f, f.Found, f.Checked)
-		}
-		ask.say("  Few values can match by chance, so check that the names make sense.\n  An accepted link is followed, so the copy has these rows too.")
-		answer, err := ask.choose(ctx, "accept all", option{word: "accept all"}, option{word: "one by one"}, option{word: "none"}, option{word: "quit"})
-		switch {
-		case err != nil:
-			return err
-		case answer == "quit":
-			return errQuit
-		case answer == "accept all":
-			if err := storeRelations(ctx, cfg, cfg.project.Relations.Draft(g.proven)); err != nil {
-				return err
-			}
-		case answer == "one by one":
-			if err := askEach(ctx, ask, cfg, g.proven); err != nil {
-				return err
-			}
-		}
-	}
-	if len(g.unsure) > 0 {
-		ask.say("\n%d more column(s) look like links, but the data does not prove it.", len(g.unsure))
-		look, err := ask.yes(ctx, "  Look at them now? If not, exports warn about them.", false)
-		if err != nil {
-			return err
-		}
-		if look {
-			return askEach(ctx, ask, cfg, g.unsure)
-		}
-	}
-	return nil
-}
-
-// storeRelations saves relations after it has checked them against the source. A
-// relation that does not fit would make the file unusable.
-func storeRelations(ctx context.Context, cfg settings, rel relations.Config) error {
-	before := cfg.project.Relations
-	cfg.project.Relations = rel
-	snap, _, _, err := connect(ctx, cfg)
-	if err != nil {
-		cfg.project.Relations = before
-		return err
-	}
-	_ = snap.Close() // Read-only, nothing can be lost.
-	return cfg.project.save()
-}
-
-func askEach(ctx context.Context, ask *prompter, cfg settings, found []relations.Finding) error {
-	for i, f := range found {
-		ask.say("\n[%d of %d] %s\n  %s", i+1, len(found), f, f.Note)
-		if len(f.Unmapped) > 0 {
-			ask.say("  types without a table: %s", strings.Join(f.Unmapped, ", "))
-		}
-		options := []option{{word: "not a link"}, {word: "skip"}, {word: "quit"}}
-		if f.Types != nil || len(f.Targets) == 1 {
-			options = append([]option{{word: "accept"}}, options...)
-		} else if len(f.Targets) > 1 {
-			ask.say("  More than one table fits. Skip it, and name the right one in the file.")
-		}
-		answer, err := ask.choose(ctx, "", options...)
-		if err != nil {
-			return err
-		}
-		next := cfg.project.Relations
-		switch answer {
-		case "accept":
-			f.Status = relations.Likely // The user has decided.
-			next = next.Draft([]relations.Finding{f})
-		case "not a link":
-			next.Ignore = append(slices.Clone(next.Ignore), relations.Ignore{Table: f.Child.Name, Columns: f.Child.ColumnNames(f.Cols)})
-		case "quit":
-			return errQuit
-		default:
-			continue
-		}
-		if err := storeRelations(ctx, cfg, next); err != nil {
-			if ctx.Err() != nil {
-				return errInterrupted
-			}
-			ask.say("  That does not work, nothing was changed: %v", err)
-		}
-	}
-	return nil
-}
-
-// describeAdded says in a few lines what was decided without a question.
-func describeAdded(env Env, added []policy.Added) {
-	masked, kept := map[string]bool{}, 0
-	for _, a := range added {
-		switch {
-		case a.Column == "" || a.Decision.Action == mask.Review:
-		case a.Decision.Action == mask.Keep:
-			kept++
-		default:
-			masked[a.Column] = true
-		}
-	}
-	if len(masked) == 0 && kept == 0 {
-		return
-	}
-	ask := env.prompts()
-	ask.say("\nDecided from names and types, please check them in the file later:")
-	if len(masked) > 0 {
-		names := make([]string, 0, len(masked))
-		for name := range masked {
-			names = append(names, name)
-		}
-		slices.Sort(names)
-		ask.say("  masked: %s", strings.Join(names, ", "))
-	}
-	if kept > 0 {
-		ask.say("  kept:   %d ids, numbers and fixed choices", kept)
-	}
-}
-
 // reportSetup is the end of init without a terminal.
 func reportSetup(cfg settings, env Env, g *gathered, added []policy.Added) error {
 	for _, a := range added {
-		if _, err := fmt.Fprintf(env.Stdout, "added: %s\n", a); err != nil {
+		if _, err := fmt.Fprintf(cleaner{env.Stdout}, "added: %s\n", a); err != nil {
 			return err
 		}
 	}
 	questions := cfg.project.Policy.Questions(g.sc, g.tables)
 	for _, q := range questions {
-		if _, err := fmt.Fprintf(env.Stdout, "review: %s in %s\n", q.Column, tablesOf(q, false)); err != nil {
+		if _, err := fmt.Fprintf(cleaner{env.Stdout}, "review: %s in %s\n", q.Column, tablesOf(q, false)); err != nil {
 			return err
 		}
 	}
 	links := append(slices.Clone(g.proven), g.unsure...)
 	for _, f := range links {
-		if _, err := fmt.Fprintf(env.Stdout, "possible relation: %s\n", f); err != nil {
+		if _, err := fmt.Fprintf(cleaner{env.Stdout}, "possible relation: %s\n", f); err != nil {
 			return err
 		}
 	}
@@ -397,16 +208,40 @@ func reportSetup(cfg settings, env Env, g *gathered, added []policy.Added) error
 func seedKey(sc *schema.Schema, s seed.Seed) (*schema.Table, []schema.Value, error) {
 	table, ok := sc.Table(s.Table)
 	if !ok {
-		return nil, nil, fmt.Errorf("unknown table %q, or this user cannot read it", s.Table)
+		return nil, nil, unknownTable(sc, s)
 	}
 	key, err := s.Key(table)
 	return table, key, err
 }
 
+// unknownTable names tables that look similar.
+func unknownTable(sc *schema.Schema, wanted seed.Seed) error {
+	name := wanted.Table
+	s := &stop{what: "There is no table \"" + name + "\", or this user cannot read it.",
+		plain: fmt.Errorf("unknown table %q, or this user cannot read it", name)}
+	want := strings.TrimSuffix(strings.ToLower(name), "s")
+	var near []string
+	for _, t := range sc.TableNames() {
+		if lower := strings.ToLower(t); len(want) > 2 && strings.Contains(lower, want) || len(lower) > 3 && strings.Contains(want, strings.TrimSuffix(lower, "s")) {
+			near = append(near, t)
+		}
+	}
+	const most = 5
+	if len(near) > 0 {
+		far := func(t string) int { return max(len(t)-len(name), len(name)-len(t)) }
+		slices.SortStableFunc(near, func(a, b string) int { return far(a) - far(b) })
+		s.next = settings{seed: seed.Seed{Table: near[0], Raw: wanted.Raw}}.exportCommand()
+		s.why = "Did you mean one of these?\n  " + strings.Join(near[:min(most, len(near))], "\n  ")
+	}
+	return s
+}
+
 func collect(ctx context.Context, snap *source.Snapshot, sc *schema.Schema, cfg settings, table *schema.Table, key []schema.Value) (*slice.Result, error) {
 	res, err := slice.Collect(ctx, sc, snap, table, key, cfg.opts)
 	if errors.Is(err, slice.ErrSeedNotFound) {
-		return nil, fmt.Errorf("no row in %s has the given key (%s)", table.Name, strings.Join(table.ColumnNames(table.Key), ", "))
+		key := strings.Join(table.ColumnNames(table.Key), ", ")
+		return nil, &stop{what: "There is no such row in " + table.Name + ".", why: "rowpull looked for the given value in the key (" + key + "). Is the id right, and is this the right database?",
+			plain: fmt.Errorf("no row in %s has the given key (%s)", table.Name, key)}
 	}
 	return res, err
 }

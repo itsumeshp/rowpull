@@ -1,0 +1,22 @@
+    │  ├─ products 3 ── categories 4
+    │  └─ shipment_items 2, product_variants 2
+    + 9 more tables
+    also follows 1 link that MySQL does not know
+
+  Personal and unclear data that will be hidden
+    users.name   →  Tezeve Berizilo
+    users.email  →  ucwtcwmdumeyopu63@example.test
+    + 34 more columns
+
+  ❯ Choose columns myself
+  ❯ Hide everything unclear (recommended)
+
+  ✓ DONE   orders-48213.sql   37 rows, 36 columns hidden
+
+    Hidden is not anonymous. Visible columns are real and can still identify
+    people.
+    Your choices are saved in rowpull.json. The next export asks nothing.
+    Keep it out of git. Add this line to .gitignore: /orders-*.sql
+
+  Next: load it into your local database
+        rowpull orders:48213 --load

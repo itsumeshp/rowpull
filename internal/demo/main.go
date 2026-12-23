@@ -1,5 +1,5 @@
 // Command demo shows rowpull from the first run to the local copy, with the fake
-// shop. It is started by 'make demo' and asks nothing. It fails if a step does
+// shop. It is started by 'make demo' and presses the keys itself. It fails if a step does
 // not behave as expected.
 package main
 
@@ -18,6 +18,7 @@ import (
 
 	"github.com/itsumeshp/rowpull/fixture"
 	"github.com/itsumeshp/rowpull/internal/cli"
+	"github.com/itsumeshp/rowpull/internal/ui"
 )
 
 // The address and the passwords belong to docker-compose.yml. They are fixed, so
@@ -94,9 +95,9 @@ func (d *demo) heading(text string) {
 	fmt.Printf("\n%d. %s\n", d.step, text)
 }
 
-// rowpull runs the command and checks the exit code and the messages. answers is
-// nil when there is no terminal.
-func (d *demo) rowpull(answers []string, code int, want string, args ...string) error {
+// rowpull runs the command and checks the exit code and the messages. keys
+// is what a person presses, and empty when there is no terminal.
+func (d *demo) rowpull(keys string, code int, want string, args ...string) error {
 	fmt.Println("  $ rowpull " + strings.Join(args, " "))
 	var stdout, stderr bytes.Buffer
 	env := cli.Env{Stdout: &stdout, Stderr: &stderr, Dir: d.dir, StdoutTerminal: true, Getenv: func(name string) string {
@@ -105,14 +106,12 @@ func (d *demo) rowpull(answers []string, code int, want string, args ...string) 
 			"ROWPULL_LOCAL_DSN": root + "@tcp(" + address + ")/" + d.local,
 		}[name]
 	}}
-	if answers != nil {
-		env.Interactive, env.Stdin = true, strings.NewReader(strings.Join(answers, "\n")+"\n")
+	if keys != "" {
+		env.UI = ui.New(ui.Config{In: strings.NewReader(keys), Out: &stderr, Unicode: true, Dumb: true})
 	}
 	got := cli.RunEnv(d.ctx, args, env)
-	if answers == nil {
-		for _, line := range strings.Split(strings.TrimSpace(stdout.String()+stderr.String()), "\n") {
-			fmt.Println("    " + line)
-		}
+	for _, line := range strings.Split(strings.Trim(stdout.String()+stderr.String(), "\n"), "\n") {
+		fmt.Println("    " + line)
 	}
 	if got != code || !strings.Contains(stdout.String()+stderr.String(), want) {
 		return fmt.Errorf("rowpull %s: exit code %d, want %d and the text %q. Output:\n%s%s",
@@ -124,29 +123,32 @@ func (d *demo) rowpull(answers []string, code int, want string, args ...string) 
 func (d *demo) story() error {
 	exported := filepath.Join(d.dir, "orders-48213.sql")
 
-	d.heading("Without a setup nothing is exported")
-	if err := d.rowpull(nil, cli.ExitUsage, "refusing to export", seed); err != nil {
+	d.heading("Without a terminal, for example in CI, nothing is exported before somebody has decided")
+	if err := d.rowpull("", cli.ExitUsage, "refusing to export", seed); err != nil {
 		return err
 	}
 	if _, err := os.Stat(exported); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("the refused export left a file")
 	}
 
-	d.heading("Set up once. The demo accepts the links, keeps times and types, and masks the rest")
-	if err := d.setup(); err != nil {
+	d.heading("On a terminal the same command asks one question. The demo presses Enter")
+	if err := d.rowpull("\n", cli.ExitOK, "DONE", seed); err != nil {
+		return err
+	}
+	if err := d.checkFile(); err != nil {
 		return err
 	}
 
-	d.heading("Export one order. This is the daily command")
-	if err := d.rowpull(nil, cli.ExitOK, "wrote orders-48213.sql", seed); err != nil {
+	d.heading("From now on it asks nothing")
+	if err := d.rowpull("", cli.ExitOK, "wrote orders-48213.sql", seed); err != nil {
 		return err
 	}
 
 	d.heading("Load it into a local database. Here it is on the server of the source, so that needs a flag")
-	if err := d.rowpull(nil, cli.ExitFailure, "same MySQL server as the source", seed, "--load", "--yes"); err != nil {
+	if err := d.rowpull("", cli.ExitFailure, "same MySQL server as the source", seed, "--load", "--yes"); err != nil {
 		return err
 	}
-	if err := d.rowpull(nil, cli.ExitOK, "loaded ", seed, "--load", "--yes", "--allow-same-server"); err != nil {
+	if err := d.rowpull("", cli.ExitOK, "loaded ", seed, "--load", "--yes", "--allow-same-server"); err != nil {
 		return err
 	}
 
@@ -161,18 +163,18 @@ func (d *demo) story() error {
 	if err != nil {
 		return err
 	}
-	if err := d.rowpull(nil, cli.ExitFailure, "raw_request", seed); err != nil {
+	if err := d.rowpull("", cli.ExitFailure, "raw_request", seed); err != nil {
 		return err
 	}
 
 	d.heading("Somebody keeps it by mistake. It holds the customer's email, so the export stops again")
-	if err := d.rowpull([]string{"k", "n"}, cli.ExitOK, "saved rowpull.json", "init", seed); err != nil {
+	if err := d.rowpull("2\n1\n\n", cli.ExitOK, "SAVED", "init", seed); err != nil {
 		return err
 	}
 	if err := os.Remove(exported); err != nil {
 		return err
 	}
-	if err := d.rowpull(nil, cli.ExitFailure, "orders.raw_request (keep): 1 row(s) with an original of", seed); err != nil {
+	if err := d.rowpull("", cli.ExitFailure, "orders.raw_request (keep): 1 row(s) with an original of", seed); err != nil {
 		return err
 	}
 	if _, err := os.Stat(exported); !errors.Is(err, os.ErrNotExist) {
@@ -181,12 +183,8 @@ func (d *demo) story() error {
 	return nil
 }
 
-// setup answers the questions of init: accept the links, keep times and types,
-// and take the suggested mask for everything else.
-func (d *demo) setup() error {
-	if err := d.rowpull([]string{"", "keep", "keep", "", "", "", "n"}, cli.ExitOK, "saved rowpull.json", "init", seed); err != nil {
-		return err
-	}
+// checkFile makes sure that Enter alone has decided everything.
+func (d *demo) checkFile() error {
 	data, err := os.ReadFile(filepath.Join(d.dir, "rowpull.json"))
 	if err != nil {
 		return err
@@ -196,7 +194,7 @@ func (d *demo) setup() error {
 			return fmt.Errorf("rowpull.json contains %q", never)
 		}
 	}
-	fmt.Println("    7 answers gave rowpull.json, without a password and with a decision for every column")
+	fmt.Println("    One key gave rowpull.json, without a password and with a decision for every column")
 	return nil
 }
 

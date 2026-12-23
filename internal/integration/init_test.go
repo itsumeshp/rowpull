@@ -3,13 +3,18 @@ package integration
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,25 +22,86 @@ import (
 	"github.com/itsumeshp/rowpull/internal/cli"
 	"github.com/itsumeshp/rowpull/internal/config"
 	"github.com/itsumeshp/rowpull/internal/mask"
+	"github.com/itsumeshp/rowpull/internal/ui"
 )
 
-// typist answers one question per read, like a terminal. before runs ahead of an
-// answer and can do what happens meanwhile, such as Ctrl+C.
-type typist struct {
-	answers []string
-	before  map[int]func()
-	turn    int
+// Keys as a terminal sends them.
+const (
+	enter = "\r"
+	down  = "\x1b[B"
+	esc   = "\x1b"
+	space = " "
+)
+
+// question is the text of the one question before an export.
+const question = "How do you want to continue?"
+
+// step waits for a text on the screen, and then presses keys.
+type step struct {
+	text, keys string
+	before     func() // Runs ahead of the keys, for what happens meanwhile.
 }
 
-func (k *typist) Read(p []byte) (int, error) {
-	if fn := k.before[k.turn]; fn != nil {
-		fn()
+// user sits in front of the terminal. Input ends after the last step.
+type user struct {
+	steps []step
+	used  int
+	seen  int
+	rest  string // Keys that did not fit into one read.
+	out   *screenBuffer
+}
+
+func press(steps ...step) *user { return &user{steps: steps} }
+
+// answer presses keys at the question before an export.
+func answer(keys string) *user { return press(step{text: question, keys: keys}) }
+
+func (u *user) Read(p []byte) (int, error) {
+	if u.rest != "" {
+		n := copy(p, u.rest)
+		u.rest = u.rest[n:]
+		return n, nil
 	}
-	if k.turn >= len(k.answers) {
+	if u.used >= len(u.steps) {
 		return 0, io.EOF
 	}
-	k.turn++
-	return copy(p, k.answers[k.turn-1]+"\n"), nil
+	s := u.steps[u.used]
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(2 * time.Millisecond) {
+		text := u.out.String()
+		if i := strings.Index(text[u.seen:], s.text); i >= 0 {
+			u.seen = len(text)
+			break
+		}
+		if u.out.closed.Load() || time.Now().After(deadline) {
+			return 0, io.EOF
+		}
+	}
+	if s.before != nil {
+		s.before()
+	}
+	u.used++
+	n := copy(p, s.keys)
+	u.rest = s.keys[n:]
+	return n, nil
+}
+
+// screenBuffer is written and read at the same time.
+type screenBuffer struct {
+	mu     sync.Mutex
+	buf    bytes.Buffer
+	closed atomic.Bool
+}
+
+func (b *screenBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *screenBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 type project struct {
@@ -59,17 +125,18 @@ func newProjectDir(t *testing.T, database string) *project {
 	return &project{t: t, dir: dir, database: database, env: map[string]string{}}
 }
 
-// run executes the command. A nil typist means that there is no terminal.
-func (p *project) run(in *typist, args ...string) output {
+// run executes the command. A nil user means that there is no terminal.
+func (p *project) run(in *user, args ...string) output {
 	p.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return p.runContext(ctx, in, args...)
 }
 
-func (p *project) runContext(ctx context.Context, in *typist, args ...string) output {
+func (p *project) runContext(ctx context.Context, in *user, args ...string) output {
 	p.t.Helper()
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
+	var stderr screenBuffer
 	env := cli.Env{Stdout: &stdout, Stderr: &stderr, Dir: p.dir, StdoutTerminal: !p.piped, Getenv: func(name string) string {
 		if v, ok := p.env[name]; ok {
 			return v
@@ -80,7 +147,9 @@ func (p *project) runContext(ctx context.Context, in *typist, args ...string) ou
 		return ""
 	}}
 	if in != nil {
-		env.Interactive, env.Stdin = true, in
+		in.out = &stderr
+		defer stderr.closed.Store(true)
+		env.UI = ui.New(ui.Config{In: in, Out: &stderr, Unicode: true})
 	}
 	code := cli.RunEnv(ctx, args, env)
 	out := output{code, stdout.String(), stderr.String()}
@@ -125,13 +194,11 @@ func expect(t *testing.T, out output, code int, texts ...string) {
 	}
 }
 
-// The pages for orders:48213 are the links, times, types, names, text and personal.
-func answers(list ...string) *typist { return &typist{answers: list} }
-
+// setUp decides once and keeps real dates.
 func setUp(t *testing.T) *project {
 	t.Helper()
 	p := newProjectDir(t, source)
-	expect(t, p.run(answers("", "k", "k", "", "", "", "n"), "init", "orders:48213"), cli.ExitOK, "saved rowpull.json", "next: rowpull orders:48213")
+	expect(t, p.run(answer(down+enter), "init", "orders:48213"), cli.ExitOK, "SAVED", "rowpull orders:48213")
 	return p
 }
 
@@ -150,7 +217,7 @@ func TestInitThenDailyCommand(t *testing.T) {
 	}
 
 	out := p.run(nil, "orders:48213")
-	expect(t, out, cli.ExitOK, "using rowpull.json", "37 rows from 15 tables", "27 masked columns", "not anonymous", "depth limit 2",
+	expect(t, out, cli.ExitOK, "using rowpull.json", "37 rows from 15 tables", "29 masked columns", "not anonymous", "depth limit 2",
 		"kept columns were not searched for them", "wrote orders-48213.sql")
 	if out.stdout != "" || strings.Contains(out.stderr, "leftover check") {
 		t.Errorf("not short:\n%s%s", out.stdout, out.stderr)
@@ -188,67 +255,107 @@ func TestInitThenDailyCommand(t *testing.T) {
 	}
 }
 
-func TestInitExportsAtOnce(t *testing.T) {
+// undecided lists the columns of the file that still wait, and those that are kept
+// although Enter alone was pressed and only a person can say that they are harmless.
+func undecided(f *config.File) (out []string) {
+	uncertain := []string{"created_at", "placed_at", "happened_at", "carrier", "event", "sku", "city", "specs", "body", "date_of_birth", "c_text"}
+	for table, columns := range f.Policy.Tables {
+		for column, d := range columns {
+			if d.Action == mask.Review || d.Action == mask.Keep && slices.Contains(uncertain, column) {
+				out = append(out, table+"."+column)
+			}
+		}
+	}
+	for column, d := range f.Policy.Columns {
+		if d.Action != mask.Redact && d.Action != mask.Hash && d.Action != mask.DateShift {
+			out = append(out, "rule "+column)
+		}
+	}
+	return out
+}
+
+func TestOneEnterExportsMasked(t *testing.T) {
 	p := newProjectDir(t, source)
-	// Starts from the daily command, without any setup.
-	expect(t, p.run(answers("", "", "k", "k", "", "", "", ""), "orders:48213"), cli.ExitOK, "Set it up now?", "wrote orders-48213.sql")
-	if !p.has("orders-48213.sql") {
-		t.Error("no file")
+	in := answer(enter)
+	out := p.run(in, "orders:48213")
+	expect(t, out, cli.ExitOK, "Found 37 linked rows in 15 tables", "also follows 1 link", "DONE", "orders-48213.sql", "Hidden is not anonymous", "saved in rowpull.json")
+	if open := undecided(p.file()); len(open) > 0 {
+		t.Errorf("undecided or kept: %v", open)
+	}
+	data, err := os.ReadFile(filepath.Join(p.dir, "orders-48213.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What was shown is what is in the file.
+	shown := regexp.MustCompile(`users\.(?:name|email) +→  (.+?)[\r\n]`).FindAllStringSubmatch(out.stderr, -1)
+	if len(shown) < 2 {
+		t.Fatalf("no examples:\n%s", out.stderr)
+	}
+	for _, m := range shown {
+		if !strings.Contains(string(data), "'"+m[1]+"'") {
+			t.Errorf("the file does not hold the shown %q", m[1])
+		}
+	}
+	name, db := load(t, string(data))
+	if n := counts(t, db, name)["orders"]; n != 1 {
+		t.Errorf("%d orders", n)
+	}
+	// The second run asks nothing.
+	out = p.run(answer(enter), "orders:48213")
+	expect(t, out, cli.ExitOK, "DONE")
+	if strings.Contains(out.stderr, question) || strings.Contains(out.stderr, "\x1b") {
+		t.Errorf("the second run asks:\n%s", out.stderr)
 	}
 }
 
-func TestInitAsksForTheFirstRecord(t *testing.T) {
+func TestKeepDates(t *testing.T) {
 	p := newProjectDir(t, source)
-	expect(t, p.run(answers("orders", "orders:48213", "", "k", "q"), "init"), cli.ExitOK, "bad seed", "Continue with 'rowpull init orders:48213'")
+	expect(t, p.run(answer(down+enter), "orders:48213"), cli.ExitOK, "DONE")
+	users := p.file().Policy.Tables["users"]
+	if users["created_at"].Action != mask.Keep || !users["date_of_birth"].Masks() || !users["email"].Masks() {
+		t.Errorf("users: %+v", users)
+	}
+	for table, columns := range p.file().Policy.Tables {
+		for column, d := range columns {
+			if d.Action == mask.Review {
+				t.Errorf("%s.%s is undecided", table, column)
+			}
+		}
+	}
 }
 
-func TestInitSkipStillBlocks(t *testing.T) {
+func TestChooseColumns(t *testing.T) {
+	const list = "Which columns may show real values?"
 	p := newProjectDir(t, source)
-	expect(t, p.run(answers("", "s", "k", "", "", ""), "init", "orders:48213"), cli.ExitOK, "7 column name(s) are still undecided")
-	if d := p.file().Policy.Tables["users"]["created_at"]; d.Action != mask.Review {
-		t.Errorf("a skipped column is %q", d.Action)
+	open := step{text: question, keys: down + down + enter}
+	// Back from the list, and then again. carrier is harmless, the phone needs a y.
+	in := press(open, step{text: list, keys: esc}, step{text: question, keys: enter},
+		step{text: list, keys: "carrier" + space}, step{text: "● visible  carrier", keys: esc},
+		step{text: "api_token", keys: "phone" + space}, step{text: "Copy its real values?", keys: "n"},
+		step{text: "○ hidden   phone", keys: enter})
+	expect(t, p.run(in, "orders:48213"), cli.ExitOK, "DONE")
+	tables := p.file().Policy.Tables
+	if !tables["users"]["phone"].Masks() || tables["shipments"]["carrier"].Action != mask.Keep || !tables["users"]["created_at"].Masks() {
+		t.Errorf("users %+v, shipments %+v", tables["users"], tables["shipments"])
 	}
-	expect(t, p.run(nil, "orders:48213"), cli.ExitFailure, "nothing was exported", "run 'rowpull init orders:48213'")
+	p = newProjectDir(t, source)
+	in = press(open, step{text: list, keys: "last_ip" + space}, step{text: "Copy its real values?", keys: "y"}, step{text: "● visible  last_ip", keys: enter})
+	expect(t, p.run(in, "orders:48213"), cli.ExitOK, "DONE")
+	if d := p.file().Policy.Tables["users"]["last_ip"]; d.Action != mask.Keep {
+		t.Errorf("last_ip: %+v", d)
+	}
+}
+
+// Exports without a decision stay blocked where nobody can answer. On a terminal
+// the same command asks and goes on.
+func TestOpenDecisionsStillBlock(t *testing.T) {
+	p := newProjectDir(t, source)
+	expect(t, p.run(nil, "init", "orders:48213"), cli.ExitOK, "are undecided")
+	expect(t, p.run(nil, "orders:48213"), cli.ExitFailure, "nothing was exported", "run 'rowpull orders:48213'")
 	if p.has("orders-48213.sql") {
 		t.Error("a blocked export wrote a file")
 	}
-	// The same command on a terminal asks for the rest only, and goes on.
-	in := answers("", "k")
-	expect(t, p.run(in, "orders:48213"), cli.ExitOK, "7 column names without a decision", "[1 to 7 of 7] Times", "wrote orders-48213.sql")
-	if in.turn != 2 {
-		t.Errorf("asked %d questions, want 2", in.turn)
-	}
-}
-
-func TestInitDeclined(t *testing.T) {
-	p := newProjectDir(t, source)
-	expect(t, p.run(answers("n"), "orders:48213"), cli.ExitFailure, "nothing was exported")
-	expect(t, p.run(answers("x", "q"), "orders:48213"), cli.ExitFailure, "or q to stop", "nothing was exported")
-	expect(t, p.run(answers(), "orders:48213"), cli.ExitFailure, "nothing was exported")
-	if p.has(config.Name) || p.has("orders-48213.sql") {
-		t.Error("a file was written")
-	}
-}
-
-func TestInitMaskBackAndOneByOne(t *testing.T) {
-	p := newProjectDir(t, source)
-	out := p.run(answers("", "b", "k", "b", "m", // Times: nothing to go back to, keep, back, mask.
-		"o", "k", "m", "b", "k", // Types: carrier keep, event mask, back, event keep.
-		"", "", "", "n"), "init", "orders:48213")
-	expect(t, out, cli.ExitOK, "This is the first question", "[8 of 26]", "[9 of 26]", "saved rowpull.json")
-	tables := p.file().Policy.Tables
-	if d := tables["users"]["created_at"]; d.Action != mask.DateShift || d.MaxDays != mask.DefaultShiftDays {
-		t.Errorf("created_at is %+v", d)
-	}
-	if a, b := tables["shipments"]["carrier"].Action, tables["order_events"]["event"].Action; a != mask.Keep || b != mask.Keep {
-		t.Errorf("carrier %q, event %q", a, b)
-	}
-}
-
-func TestInitQuitAndResume(t *testing.T) {
-	p := newProjectDir(t, source)
-	expect(t, p.run(answers("", "k", "q"), "init", "orders:48213"), cli.ExitOK, "your answers are saved")
-	// An edit by hand between two runs must survive as well.
+	// An edit by hand and the mode of the file must survive.
 	path := filepath.Join(p.dir, config.Name)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -258,77 +365,74 @@ func TestInitQuitAndResume(t *testing.T) {
 	if edited == string(data) {
 		t.Fatal("nothing to edit")
 	}
-	if err := os.WriteFile(path, []byte(edited), 0o640); err != nil {
+	if err := errors.Join(os.WriteFile(path, []byte(edited), 0o640), os.Chmod(path, 0o640)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(path, 0o640); err != nil {
-		t.Fatal(err)
+	expect(t, p.run(answer(enter), "orders:48213"), cli.ExitOK, "New columns that nobody has decided about", "DONE")
+	if d := p.file().Policy.Tables["users"]["email"]; d.Action != mask.Hash {
+		t.Errorf("an earlier decision was changed: %+v", d)
 	}
-	in := answers("m", "", "", "", "n")
-	expect(t, p.run(in, "init", "orders:48213"), cli.ExitOK, "[1 to 2 of 19] Types", "saved rowpull.json")
-	users := p.file().Policy.Tables["users"]
-	if users["created_at"].Action != mask.Keep || users["email"].Action != mask.Hash {
-		t.Errorf("an earlier decision was changed: %+v", users)
+	if open := undecided(p.file()); len(open) > 0 {
+		t.Errorf("undecided or kept: %v", open)
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
 		t.Errorf("the file mode changed: %v %v", info, err)
 	}
 }
 
-func TestInitInterrupted(t *testing.T) {
-	t.Run("Ctrl+C", func(t *testing.T) {
+func TestCancelWritesNothing(t *testing.T) {
+	for name, in := range map[string]*user{
+		"Esc":          answer(esc),
+		"Cancel":       answer(down + down + down + enter),
+		"Ctrl+C":       answer("\x03"),
+		"Ctrl+D":       answer("\x04"),
+		"end of input": answer(""),
+		"nobody there": press(),
+		"in the list":  press(step{text: question, keys: down + down + enter}, step{text: "Which columns", keys: space + "\x03"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProjectDir(t, source)
+			expect(t, p.run(in, "orders:48213"), cli.ExitFailure, "Cancelled.")
+			if p.has(config.Name) || p.has("orders-48213.sql") {
+				t.Error("a file was written")
+			}
+		})
+	}
+	t.Run("signal", func(t *testing.T) {
 		p := newProjectDir(t, source)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		in := answers("", "k", "k")
-		in.before = map[int]func(){2: func() {
+		in := press(step{text: question, keys: enter, before: func() {
 			cancel()
 			time.Sleep(20 * time.Millisecond)
-		}}
-		expect(t, p.runContext(ctx, in, "init", "orders:48213"), cli.ExitFailure, "your answers are saved")
-		if d := p.file().Policy.Tables["users"]["created_at"]; d.Action != mask.Keep {
-			t.Errorf("the answer before Ctrl+C is lost: %q", d.Action)
-		}
-		if d := p.file().Policy.Tables["shipments"]["carrier"]; d.Action != mask.Review {
-			t.Errorf("the answer after Ctrl+C counted: %q", d.Action)
-		}
-	})
-	t.Run("end of input", func(t *testing.T) {
-		p := newProjectDir(t, source)
-		expect(t, p.run(answers("", "k"), "init", "orders:48213"), cli.ExitOK, "your answers are saved")
-		if d := p.file().Policy.Tables["users"]["created_at"]; d.Action != mask.Keep {
-			t.Errorf("created_at is %q", d.Action)
-		}
-	})
-	t.Run("changed meanwhile", func(t *testing.T) {
-		p := newProjectDir(t, source)
-		in := answers("", "k", "k")
-		const theirs = `{"version": 1, "tables": {}}`
-		in.before = map[int]func(){1: func() {
-			if err := os.WriteFile(filepath.Join(p.dir, config.Name), []byte(theirs), 0o644); err != nil {
-				t.Error(err)
-			}
-		}}
-		expect(t, p.run(in, "init", "orders:48213"), cli.ExitFailure, "changed by something else")
-		if data, _ := os.ReadFile(filepath.Join(p.dir, config.Name)); string(data) != theirs {
-			t.Error("the edit of somebody else was overwritten")
+		}})
+		expect(t, p.runContext(ctx, in, "orders:48213"), cli.ExitFailure, "Cancelled.")
+		if p.has(config.Name) || p.has("orders-48213.sql") {
+			t.Error("the answer after the signal counted")
 		}
 	})
 }
 
-// Enter alone must never keep an uncertain column, and nonsense is no answer.
-func TestInitGarbageAndDefaults(t *testing.T) {
+func TestFileChangedMeanwhile(t *testing.T) {
 	p := newProjectDir(t, source)
-	in := answers("", "", "yes", "keep it", "\x1b[A", strings.Repeat("k", 500), "s", "s", "", "", "")
-	expect(t, p.run(in, "init", "orders:48213"), cli.ExitOK, "no safe default", "type one of the letters", "still undecided")
-	for table, columns := range p.file().Policy.Tables {
-		for column, d := range columns {
-			for _, uncertain := range []string{"created_at", "carrier", "sku", "city", "specs", "c_text"} {
-				if column == uncertain && d.Action == mask.Keep {
-					t.Errorf("%s.%s is kept without an answer", table, column)
-				}
-			}
+	const theirs = `{"version": 1, "tables": {}}`
+	in := press(step{text: question, keys: enter, before: func() {
+		if err := os.WriteFile(filepath.Join(p.dir, config.Name), []byte(theirs), 0o644); err != nil {
+			t.Error(err)
 		}
+	}})
+	expect(t, p.run(in, "orders:48213"), cli.ExitFailure, "changed by something else")
+	if data, _ := os.ReadFile(filepath.Join(p.dir, config.Name)); string(data) != theirs {
+		t.Error("the edit of somebody else was overwritten")
+	}
+}
+
+// Nonsense before Enter must not lead to a column that is kept.
+func TestGarbageKeys(t *testing.T) {
+	p := newProjectDir(t, source)
+	expect(t, p.run(answer("yes\x1b[Z\x1b[99;5u\x00\xff\xfe"+strings.Repeat("x", 500)+enter), "orders:48213"), cli.ExitOK, "DONE")
+	if open := undecided(p.file()); len(open) > 0 {
+		t.Errorf("undecided or kept: %v", open)
 	}
 }
 
@@ -347,18 +451,35 @@ func TestInitWithoutTerminal(t *testing.T) {
 	}
 }
 
-func TestInitLinks(t *testing.T) {
+func TestInitOnATerminal(t *testing.T) {
+	p := setUp(t)
+	if p.has("orders-48213.sql") {
+		t.Error("init exported something")
+	}
+	expect(t, p.run(press(), "init", "orders:48213"), cli.ExitOK, "SAVED") // Nothing is left to ask.
+	all := newProjectDir(t, source)
+	expect(t, all.run(answer(enter), "init"), cli.ExitOK, "all tables", "SAVED")
+	f := all.file()
+	if open := undecided(f); len(open) > 0 || len(f.Policy.Tables) <= 15 {
+		t.Errorf("%d tables, undecided or kept: %v", len(f.Policy.Tables), open)
+	}
+}
+
+// A guessed link is followed only after the answer, and no is remembered.
+func TestLinksNeedAnAnswer(t *testing.T) {
 	p := newProjectDir(t, source)
-	expect(t, p.run(answers("o", "n", "q"), "init", "orders:48213"), cli.ExitOK, "[1 of 1] comments(")
-	if r := p.file().Relations; len(r.Ignore) != 1 || len(r.Polymorphic) != 0 {
-		t.Errorf("relations: %+v", r)
+	in := press(step{text: question, keys: down + down + enter}, step{text: "Which columns", keys: "commentable" + space}, step{text: "skip", keys: enter})
+	expect(t, p.run(in, "orders:48213"), cli.ExitOK, "DONE")
+	f := p.file()
+	if len(f.Relations.Ignore) != 1 || len(f.Relations.Polymorphic) != 0 {
+		t.Errorf("relations: %+v", f.Relations)
 	}
-	other := newProjectDir(t, source)
-	expect(t, other.run(answers("n", "q"), "init", "orders:48213"), cli.ExitOK)
-	f := other.file()
-	if _, ok := f.Policy.Tables["comments"]; ok || len(f.Relations.Polymorphic)+len(f.Relations.Ignore) != 0 {
-		t.Error("a declined link was followed or stored")
+	data, err := os.ReadFile(filepath.Join(p.dir, "orders-48213.sql"))
+	if err != nil || strings.Contains(string(data), "INSERT INTO `comments`") {
+		t.Errorf("the skipped link was followed: %v", err)
 	}
+	details := press(step{text: question, keys: "d"}, step{text: "Links that MySQL does not know", keys: esc}, step{text: question, keys: esc})
+	expect(t, newProjectDir(t, source).run(details, "orders:48213"), cli.ExitFailure, "comments(commentable_id", "Cancelled.")
 }
 
 func TestProjectAndFlags(t *testing.T) {
@@ -440,7 +561,8 @@ func TestLeftoversOnTheNewPath(t *testing.T) {
 	mustExec(t, db, "INSERT INTO members VALUES (1, 'asha@example.test', 'wrote from asha@example.test')")
 	start := func() *project {
 		p := newProjectDir(t, database)
-		expect(t, p.run(answers("k", "n"), "init", "members:1"), cli.ExitOK, "saved rowpull.json")
+		keep := press(step{text: question, keys: down + enter}, step{text: "Which columns", keys: "memo" + space}, step{text: "● visible  memo", keys: enter})
+		expect(t, p.run(keep, "init", "members:1"), cli.ExitOK, "SAVED")
 		expect(t, p.run(nil, "members:1"), cli.ExitFailure, "members.memo (keep): 1 row(s) with an original of members.email")
 		if p.has("members-1.sql") {
 			t.Fatal("a file with an original was written")
@@ -448,20 +570,26 @@ func TestLeftoversOnTheNewPath(t *testing.T) {
 		return p
 	}
 	p := start()
-	expect(t, p.run(answers("q"), "members:1"), cli.ExitFailure, "nothing was exported")
-	expect(t, p.run(answers(""), "members:1"), cli.ExitOK, "wrote members-1.sql") // Enter masks.
+	const ask = "What should happen with this column?"
+	expect(t, p.run(press(step{text: ask, keys: esc}), "members:1"), cli.ExitFailure, "members.memo shows a value of members.email in 1 row", "No data was exported")
+	expect(t, p.run(press(step{text: ask, keys: enter}), "members:1"), cli.ExitOK, "DONE", "members-1.sql") // Enter masks.
 	if data, _ := os.ReadFile(filepath.Join(p.dir, "members-1.sql")); strings.Contains(string(data), "asha") || len(data) == 0 {
 		t.Error("the original is still in the file")
 	}
 	p = start()
-	expect(t, p.run(answers("a"), "members:1"), cli.ExitOK, "accepted by allow_leftovers", "wrote members-1.sql")
+	expect(t, p.run(press(step{text: ask, keys: down + enter}), "members:1"), cli.ExitOK, "members.memo still shows values that are hidden in members.email", "DONE")
 	if d := p.file().Policy.Tables["members"]["memo"]; !d.AllowLeftovers || d.Action != mask.Keep {
 		t.Errorf("memo: %+v", d)
 	}
 }
 
+// write is the question before a load.
+const write = "Write into "
+
 func TestLoadLocal(t *testing.T) {
 	p := setUp(t)
+	// Rows of a table without a key are only recognised if their masks stay the same.
+	p.env[mask.KeyVariable] = strings.Repeat("k", 32)
 	name, db := newDatabase(t, fixture.Schema)
 	local := dsn("root", "rowpull_throwaway", name)
 	total := func() (n int) {
@@ -487,8 +615,9 @@ func TestLoadLocal(t *testing.T) {
 	}
 	p.env["ROWPULL_LOCAL_DSN"] = local
 	unchanged(0, p.run(nil, "orders:48213", "--load", sameServer), cli.ExitFailure, "needs --yes")
-	unchanged(0, p.run(answers(""), "orders:48213", "--load", sameServer), cli.ExitFailure, "target: database "+name, "nothing was loaded") // Enter is no.
-	unchanged(37, p.run(answers("y"), "orders:48213", "--load", sameServer), cli.ExitOK, ": 37 new, 0 replaced, 0 kept")
+	unchanged(0, p.run(press(step{text: write, keys: enter}), "orders:48213", "--load", sameServer), cli.ExitFailure, name, address, "Nothing was loaded") // Enter is no.
+	unchanged(37, p.run(press(step{text: write, keys: down + enter}), "orders:48213", "--load", sameServer), cli.ExitOK, "LOADED", "   37 new, 0 replaced, 0 kept",
+		"See it:  database "+name+" at "+address, "select * from `orders` where `id` = 48213;")
 	assertNoOrphans(t, db)
 	if p.has("orders-48213.sql") {
 		t.Error("--load alone must not write a file")
@@ -497,12 +626,12 @@ func TestLoadLocal(t *testing.T) {
 	mustExec(t, db, "UPDATE users SET name = 'Local' WHERE id = 501; SET foreign_key_checks = 0; DELETE FROM payments")
 	left := total()
 	unchanged(left, p.run(nil, "orders:48213", "--load", sameServer, "--yes"), cli.ExitFailure, "--existing skip", "users (")
-	unchanged(left, p.run(answers("q"), "orders:48213", "--load", sameServer), cli.ExitFailure, "nothing was loaded")
+	unchanged(left, p.run(press(step{text: write, keys: enter}), "orders:48213", "--load", sameServer), cli.ExitFailure, "Nothing was loaded")
 	unchanged(37, p.run(nil, "orders:48213", "--load", sameServer, "--yes", "--existing", "skip"), cli.ExitOK, " replaced, ", " kept")
 	if n := number(t, db, "SELECT COUNT(*) FROM users WHERE name = 'Local'"); n != 1 {
 		t.Error("skip changed a local row")
 	}
-	unchanged(37, p.run(answers("r", "y"), "orders:48213", "--load", sameServer), cli.ExitOK, "0 new, ")
+	unchanged(37, p.run(press(step{text: write, keys: down + down + enter}), "orders:48213", "--load", sameServer), cli.ExitOK, "LOADED", "0 new, ")
 	if n := number(t, db, "SELECT COUNT(*) FROM users WHERE name = 'Local'"); n != 0 {
 		t.Error("replace kept the local row")
 	}
@@ -519,7 +648,7 @@ func TestLoadRefusesTheServerOfTheSource(t *testing.T) {
 	name, db := newDatabase(t, fixture.Schema)
 	p.env["ROWPULL_LOCAL_DSN"] = dsn("root", "rowpull_throwaway", name)
 	for _, args := range [][]string{{"--yes"}, {}} {
-		out := p.run(answers("y", "y"), append([]string{"orders:48213", "--load"}, args...)...)
+		out := p.run(press(step{keys: down + enter}, step{keys: enter}), append([]string{"orders:48213", "--load"}, args...)...)
 		expect(t, out, cli.ExitFailure, "same MySQL server as the source", sameServer)
 	}
 	expect(t, p.run(nil, "orders:48213", "--load", "--yes"), cli.ExitFailure, "same MySQL server as the source")
@@ -697,8 +826,8 @@ func TestLoadCounts(t *testing.T) {
 		name, local := newDatabase(t, ddl)
 		mustExec(t, local, "INSERT INTO boxes VALUES (1, 'mine'); INSERT INTO marks VALUES (1, 'a')")
 		p.env["ROWPULL_LOCAL_DSN"] = dsn("root", "rowpull_throwaway", name)
-		out := p.run(answers("y"), "boxes:1", "--unsafe-no-mask", "--load", sameServer, "--existing", existing)
-		expect(t, out, cli.ExitOK, "Load into "+name+": "+want+"?", "loaded into "+name+": "+want)
+		out := p.run(press(step{text: write, keys: down + enter}), "boxes:1", "--unsafe-no-mask", "--load", sameServer, "--existing", existing)
+		expect(t, out, cli.ExitOK, want+". ", "LOADED   "+name+"   "+want)
 		label := map[string]string{"skip": "mine", "replace": "one"}[existing]
 		if got := strs(t, local, "SELECT label FROM boxes"); len(got) != 1 || got[0] != label || number(t, local, "SELECT COUNT(*) FROM marks") != 3 {
 			t.Errorf("%s: boxes %v", existing, got)

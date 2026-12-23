@@ -1,0 +1,10 @@
+
+  ROWPULL   shop → orders 48213
+
+  ✓ DONE   orders-48213.sql   37 rows, 36 columns hidden
+
+    Hidden is not anonymous. Visible columns are real and can still identify people.
+    Keep it out of git. Add this line to .gitignore: /orders-*.sql
+
+  Next: load it into your local database
+        rowpull orders:48213 --load

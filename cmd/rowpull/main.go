@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/itsumeshp/rowpull/internal/cli"
+	"github.com/itsumeshp/rowpull/internal/ui"
 )
 
 // version is set by the release build with -ldflags "-X main.version=v0.1.0".
@@ -36,20 +37,10 @@ func run(ctx context.Context) int {
 		return cli.ExitFailure
 	}
 	return cli.RunEnv(ctx, os.Args[1:], cli.Env{
-		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, Dir: dir,
-		Interactive:    isTerminal(os.Stdin) && isTerminal(os.Stderr),
-		StdoutTerminal: isTerminal(os.Stdout),
+		Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, Dir: dir,
+		UI:             ui.Terminal(os.Stdin, os.Stderr, os.Getenv), // Stdout may go to a file or a pipe.
+		StdoutTerminal: ui.IsTerminal(os.Stdout),
 	})
-}
-
-// isTerminal treats every character device except the null device as a terminal.
-func isTerminal(f *os.File) bool {
-	info, err := f.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-	null, err := os.Stat(os.DevNull)
-	return err != nil || !os.SameFile(info, null)
 }
 
 // versionName prefers the version of the release build, then the module version
