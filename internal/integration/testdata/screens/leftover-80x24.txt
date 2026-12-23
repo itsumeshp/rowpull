@@ -1,0 +1,14 @@
+
+  ROWPULL   shop → members 1
+
+  ! CHECK THIS   A hidden value can still be read in another column.
+
+    members.memo shows a value of members.email in 1 row
+
+  What should happen with this column?
+  ❯ Hide this column too (recommended)
+    Leave it readable
+    Cancel
+
+  Safe. The choice is saved in rowpull.json.
+  ↑↓ move · Enter select · Esc cancel

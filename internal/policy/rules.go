@@ -56,7 +56,7 @@ func (p *Policy) resolve(s *schema.Schema) map[schema.ColumnRef]outcome {
 			if d.Action == mask.Keep {
 				if would := sug.suggest(ref); would.Masks() {
 					o.refused = fmt.Sprintf("'policy init' would suggest %s for it", would.Action)
-				} else if !clear || family(ref.Column()) != common {
+				} else if !clear || Family(ref.Column()) != common {
 					o.refused = fmt.Sprintf("its type %s differs from other columns with this name", ref.Column().DataType)
 				}
 			}
@@ -69,9 +69,9 @@ func (p *Policy) resolve(s *schema.Schema) map[schema.ColumnRef]outcome {
 	return out
 }
 
-// family groups types that hold the same sort of content. An enum is something
+// Family groups types that hold the same sort of content. An enum is something
 // else than free text.
-func family(c schema.Column) string {
+func Family(c schema.Column) string {
 	switch {
 	case c.Enum != nil:
 		return "enum"
@@ -85,7 +85,7 @@ func family(c schema.Column) string {
 func commonFamily(refs []schema.ColumnRef) (string, bool) {
 	count := map[string]int{}
 	for _, ref := range refs {
-		count[family(ref.Column())]++
+		count[Family(ref.Column())]++
 	}
 	for f, n := range count {
 		if n*2 > len(refs) {

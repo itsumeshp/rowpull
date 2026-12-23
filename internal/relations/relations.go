@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/itsumeshp/rowpull/internal/schema"
 )
@@ -59,7 +60,51 @@ func Parse(data []byte) (Config, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return Config{}, errors.New("invalid JSON: extra content after the first object")
 	}
+	// encoding/json silently accepts repeated keys and keys in another case. Both
+	// could hide a relation.
+	if err := checkKeys(json.NewDecoder(bytes.NewReader(data)), false); err != nil {
+		return Config{}, err
+	}
 	return c, nil
+}
+
+// checkKeys reads one JSON value. free allows any key, as in the map of types.
+func checkKeys(dec *json.Decoder, free bool) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("invalid JSON: %w", err)
+	}
+	switch tok {
+	case json.Delim('{'):
+		seen := map[string]bool{}
+		for dec.More() {
+			key, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("invalid JSON: %w", err)
+			}
+			name, _ := key.(string)
+			if seen[name] {
+				return fmt.Errorf("duplicate key %q", name)
+			}
+			seen[name] = true
+			if !free && name != strings.ToLower(name) {
+				return fmt.Errorf("unknown field %q", name)
+			}
+			if err := checkKeys(dec, name == "types"); err != nil {
+				return err
+			}
+		}
+	case json.Delim('['):
+		for dec.More() {
+			if err := checkKeys(dec, false); err != nil {
+				return err
+			}
+		}
+	default:
+		return nil
+	}
+	_, err = dec.Token() // The closing bracket.
+	return err
 }
 
 // Apply checks the config against the schema and adds its relations.

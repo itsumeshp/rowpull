@@ -1,0 +1,23 @@
+
+  Check this before it is saved.
+
+  ! Real values that look personal (1)
+    users.last_ip
+  Real values (25)
+    categories.name           order_events.event
+    order_events.happened_at  orders.placed_at
+    product_variants.label    products.name
+    products.sku              products.specs
+    shipments.carrier         type_samples.c_binary
+    type_samples.c_blob       type_samples.c_char
+    type_samples.c_date       type_samples.c_datetime
+    type_samples.c_json       type_samples.c_latin1
+  + 9 more (d lists them)
+
+  Is this right?
+  ❯ Save
+    Go back to the list
+    Cancel
+
+  The choices go into rowpull.json.
+  ↑↓ move · Enter select · d details · Esc go back

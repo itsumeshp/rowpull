@@ -249,7 +249,7 @@ func TestFailsClosed(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "out.sql")
 			args := []string{"orders:48213", "--relations", relationsFile(t), "--policy", writeFile(t, "p.json", tt.policy)}
-			for _, existing := range []string{"", "precious"} {
+			for _, existing := range []string{"", "-- Slice written by rowpull. precious"} {
 				if existing != "" {
 					if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
 						t.Fatal(err)

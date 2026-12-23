@@ -1,4 +1,4 @@
-.PHONY: build up down check test dist
+.PHONY: build up down check test demo dist
 
 build:
 	go build -o bin/rowpull ./cmd/rowpull
@@ -19,6 +19,11 @@ check:
 # Set ROWPULL_REQUIRE_MYSQL=1 to fail instead of skipping.
 test: check
 	go test -race -count=1 -v ./...
+
+# Shows the whole story with the fake shop, and fails if a step misbehaves. Needs 'make up'.
+# It creates two databases of its own and drops them at the end.
+demo:
+	go run ./internal/demo
 
 # Release archives for every platform, with checksums, in dist/.
 VERSION ?= dev

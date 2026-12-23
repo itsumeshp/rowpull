@@ -1,0 +1,40 @@
+  Details
+
+  Tables
+  Each table appears once, below a table that led to it.
+
+    orders 1
+    ├─ order_items 3
+    │  ├─ products 3 ── categories 4
+    │  └─ shipment_items 2, product_variants 2
+    ├─ payments 2 ── refunds 1
+    └─ order_events 4, comments 3, type_samples 3, shipments 1, users 4, addresses 3, coupons 1
+
+  Links that MySQL does not know
+  Guessed from names. The sampled values exist there, but small
+  numbers often do by chance, so read the list.
+
+    comments(commentable_id, commentable_type) -> comments(id) or orders(id) or products(id) (202 of 202 values)
+
+  App settings, if you choose to keep them
+  Chosen by name and type. Their values were not looked at.
+
+    shipments.carrier
+
+  Columns, with everything unclear hidden
+
+    addresses
+      hidden   line1, city
+      visible  id, user_id
+    categories
+      hidden   name
+      visible  id, parent_id
+    comments
+      hidden   body
+      visible  id, commentable_type, commentable_id, user_id
+    coupons
+      visible  code, percent_off
+    order_events
+      hidden   event, happened_at
+
+  1 to 36 of 65 · ↑↓ scroll · Esc back

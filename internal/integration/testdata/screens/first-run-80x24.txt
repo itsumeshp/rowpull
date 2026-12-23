@@ -1,0 +1,23 @@
+
+  ROWPULL   shop → orders 48213
+
+  ✓ Found 37 linked rows in 15 tables
+    orders 1
+    ├─ order_items 3
+    + 13 more tables
+    also follows 1 link that MySQL does not know
+
+  Personal and unclear data that will be hidden
+    users.name   →  Tezeve Berizilo
+    users.email  →  ucwtcwmdumeyopu63@example.test
+    + 33 more columns
+
+  How do you want to continue?
+  ❯ Hide everything unclear (safest)
+    Hide personal data, keep 1 app setting
+    Hide personal data, keep 1 app setting and real dates
+    Choose columns myself
+    Cancel
+
+  Real: ids, links, numbers, yes/no and fixed lists. Hidden dates move.
+  ↑↓ move · Enter select · d details · Esc cancel

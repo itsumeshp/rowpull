@@ -1,0 +1,24 @@
+
+  ROWPULL   shop → fairs
+
+  ❯ 24
+
+  ✓ Found 4 linked rows in 3 tables
+    fairs 1
+    └─ fair_fields 2, users 1
+
+  Personal and unclear data that will be hidden
+    users.name           →  Tezeve Berizilo
+    users.mobile_number  →  +9996592643858
+    + 8 more columns
+
+  How do you want to continue?
+    Hide everything unclear (safest)
+  ❯ Hide personal data, keep 4 app settings
+    Hide personal data, keep 4 app settings and real dates
+    Choose columns myself
+    Cancel
+
+  Also real: fairs.event_type, fairs.theme_color and 2 more. They look like
+  settings, but text can hold anything. d lists them.
+  ↑↓ move · Enter select · d details · Esc cancel

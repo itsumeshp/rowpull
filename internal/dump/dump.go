@@ -38,8 +38,9 @@ START TRANSACTION;
 `
 
 const (
-	unmaskedNotice = "-- Slice written by rowpull. WARNING: the data is not masked.\n"
-	maskedNotice   = "-- Slice written by rowpull. The data is pseudonymised, not anonymous. Columns that\n" +
+	writtenBy      = "-- Slice written by rowpull. "
+	unmaskedNotice = writtenBy + "WARNING: the data is not masked.\n"
+	maskedNotice   = writtenBy + "The data is pseudonymised, not anonymous. Columns that\n" +
 		"-- the policy keeps hold the original values and can still identify people.\n"
 )
 
@@ -72,45 +73,59 @@ func Write(w io.Writer, res *slice.Result) error {
 }
 
 func writeTable(out *bufio.Writer, t slice.TableRows) error {
+	_, _ = out.WriteString("\n")
+	return Inserts(t.Table, t.Rows, func(statement string) error {
+		_, err := out.WriteString(statement + ";\n")
+		return err
+	})
+}
+
+// Inserts gives the INSERT statements for rows, without the final semicolon.
+func Inserts(t *schema.Table, rows []schema.Row, emit func(statement string) error) error {
 	var cols []int
 	var names []string
-	for i, c := range t.Table.Columns {
+	for i, c := range t.Columns {
 		if !c.Generated {
 			cols = append(cols, i)
 			names = append(names, schema.QuoteIdent(c.Name))
 		}
 	}
-	insert := "INSERT INTO " + schema.QuoteIdent(t.Table.Name) + " (" + strings.Join(names, ", ") + ") VALUES\n"
-	_, _ = out.WriteString("\n")
-	rows, size := 0, 0
-	for _, row := range t.Rows {
+	insert := "INSERT INTO " + schema.QuoteIdent(t.Name) + " (" + strings.Join(names, ", ") + ") VALUES\n"
+	var b strings.Builder
+	count := 0
+	for _, row := range rows {
 		values := make([]string, len(cols))
 		for i, c := range cols {
-			lit, err := Literal(t.Table.Columns[c].Kind, row[c])
+			lit, err := Literal(t.Columns[c].Kind, row[c])
 			if err != nil {
-				return fmt.Errorf("write %s.%s: %w", t.Table.Name, t.Table.Columns[c].Name, err)
+				return fmt.Errorf("write %s.%s: %w", t.Name, t.Columns[c].Name, err)
 			}
 			values[i] = lit
 		}
 		tuple := "(" + strings.Join(values, ", ") + ")"
-		if rows > 0 && (rows == maxStatementRows || size+len(tuple) > maxStatementBytes) {
-			_, _ = out.WriteString(";\n")
-			rows, size = 0, 0
+		if count > 0 && (count == maxStatementRows || b.Len()-len(insert)+len(tuple) > maxStatementBytes) {
+			if err := emit(b.String()); err != nil {
+				return err
+			}
+			b.Reset()
+			count = 0
 		}
-		if rows == 0 {
-			_, _ = out.WriteString(insert)
+		if count == 0 {
+			b.WriteString(insert)
 		} else {
-			_, _ = out.WriteString(",\n")
+			b.WriteString(",\n")
 		}
-		_, _ = out.WriteString(tuple)
-		rows++
-		size += len(tuple)
+		b.WriteString(tuple)
+		count++
 	}
-	if rows > 0 {
-		_, _ = out.WriteString(";\n")
+	if count == 0 {
+		return nil
 	}
-	return nil
+	return emit(b.String())
 }
+
+// Written reports whether text starts like a file that Write has made.
+func Written(start string) bool { return strings.HasPrefix(start, writtenBy) }
 
 // Literal returns the SQL literal that stores exactly v. Errors do not contain
 // the value.

@@ -1,0 +1,24 @@
+  Tick what may be copied with its real value. No tick = hidden.
+
+  ❯ [x] All app data   1 of 1 ticked
+  App data
+    [x] carrier        varchar in shipments
+  Check these
+    [x] c_date         date in type_samples
+    [x] c_datetime     datetime in type_samples
+    [x] c_time         time in type_samples
+    [x] c_timestamp    timestamp in type_samples
+    [x] created_at     timestamp in users
+    [x] happened_at    datetime in order_events
+    [x] placed_at      datetime in orders
+    [x] event          varchar in order_events
+    [x] name           varchar in categories, products
+    [x] label          varchar in product_variants
+    [x] we`ird name    varchar in type_samples
+    [x] c_binary       binary in type_samples
+    [x] c_blob         longblob in type_samples
+
+  Ticks or unticks all rows below "App data" at once, and no others.
+
+
+  1 of 36 · ↑↓ move · Space tick · type to search · Enter finish · Esc back

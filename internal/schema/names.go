@@ -50,7 +50,7 @@ func Singular(word string) string {
 		return word[:len(word)-3] + "f"
 	case end("ies"):
 		return word[:len(word)-3] + "y"
-	case end("lyses", "crises", "theses", "ptoses"):
+	case end("lyses", "crises", "theses", "ptoses", "gnoses"):
 		return word[:len(word)-2] + "is"
 	case end("sses", "shes", "ches", "xes", "zes", "oes"):
 		return word[:len(word)-2]

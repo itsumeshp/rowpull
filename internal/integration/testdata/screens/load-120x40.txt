@@ -1,0 +1,19 @@
+
+  ROWPULL   shop → orders 48213
+
+  This will WRITE into
+
+    database      shop
+    server        127.0.0.1:33306
+    calls itself  SERVER
+    data          37 rows, 35 columns hidden
+
+    Check the name. A tunnel can make a remote server look local, and rowpull cannot see that.
+    Hidden is not anonymous. Visible columns are real and can still identify people.
+
+  Write into shop at 127.0.0.1:33306?
+  ❯ Cancel
+    Load 37 rows into shop
+
+  Nothing is loaded.
+  ↑↓ move · Enter select · Esc cancel

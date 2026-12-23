@@ -50,6 +50,10 @@ type Options struct {
 type Reason struct {
 	Text string
 	Rows int
+	// From is the table whose rows led here, and nil for the seed row itself.
+	// Child says that these rows refer to From, and not the other way round.
+	From  *schema.Table
+	Child bool
 }
 
 // TableRows is the part of the slice that belongs to one table.
@@ -379,7 +383,7 @@ func (w *walker) result() *Result {
 			continue
 		}
 		tr := TableRows{Table: t, Expanded: w.expanded[t]}
-		counts := map[string]int{}
+		counts := map[string]Reason{}
 		for _, n := range nodes {
 			tr.Rows = append(tr.Rows, n.row)
 			for why := range n.reasons {
@@ -388,12 +392,21 @@ func (w *walker) result() *Result {
 				if n.down && why.dir == asParent {
 					continue
 				}
-				counts[why.text()]++
+				text := why.text()
+				r := counts[text]
+				r.Text, r.Rows = text, r.Rows+1
+				switch why.dir {
+				case asChild:
+					r.From, r.Child = why.rel.Parent, true
+				case asParent:
+					r.From = why.rel.Child
+				}
+				counts[text] = r
 			}
 		}
 		SortRows(t, tr.Rows)
-		for text, n := range counts {
-			tr.Reasons = append(tr.Reasons, Reason{Text: text, Rows: n})
+		for _, r := range counts {
+			tr.Reasons = append(tr.Reasons, r)
 		}
 		slices.SortFunc(tr.Reasons, func(a, b Reason) int { return cmp.Compare(a.Text, b.Text) })
 		res.Tables = append(res.Tables, tr)

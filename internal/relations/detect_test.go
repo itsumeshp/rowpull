@@ -59,6 +59,8 @@ func TestDetect(t *testing.T) {
 			[]string{"posts(created_by) -> users(id) clear", "posts(updated_by) -> users(id) clear", "posts(owned_by) -> users(id) clear",
 				"posts(author_id) -> users(id) clear", "posts(assigned_to) -> users(id) clear"}},
 		{"text is not a user", []string{"users: id!", "posts: id!, created_by=text"}, nil, []string{"posts(created_by) -> ? no target"}},
+		{"by without an action", []string{"users: id!", "posts: id!, order_by, sort_by, group_by, divided_by, order_by_id, approved_by, deleted_by_id"}, nil,
+			[]string{"posts(order_by_id) -> ? no target", "posts(approved_by) -> users(id) clear", "posts(deleted_by_id) -> users(id) clear"}},
 		{"pivot", []string{"roles: id!", "users: id!", "role_user: role_id!, user_id!"}, nil,
 			[]string{"role_user(role_id) -> roles(id) clear", "role_user(user_id) -> users(id) clear"}},
 		{"self reference", []string{"folders: id!, parent_id"}, nil, []string{"folders(parent_id) -> folders(id) likely"}},

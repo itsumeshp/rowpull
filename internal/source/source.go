@@ -29,6 +29,8 @@ type Snapshot struct {
 	conn     *sql.Conn
 	database string
 	password string
+	network  string
+	address  string
 	queries  int
 	readable map[*schema.Table]bool
 }
@@ -59,7 +61,7 @@ func Open(ctx context.Context, dsn string) (*Snapshot, error) {
 	if err != nil {
 		return nil, errors.New("invalid DSN options")
 	}
-	s := &Snapshot{db: sql.OpenDB(connector), database: cfg.DBName, password: cfg.Passwd, readable: map[*schema.Table]bool{}}
+	s := &Snapshot{db: sql.OpenDB(connector), database: cfg.DBName, password: cfg.Passwd, network: cfg.Net, address: cfg.Addr, readable: map[*schema.Table]bool{}}
 	if err := s.begin(ctx); err != nil {
 		_ = s.Close()
 		return nil, fmt.Errorf("cannot connect to MySQL at %s: %w", cfg.Addr, s.clean(err))
@@ -95,8 +97,36 @@ func (s *Snapshot) Close() error {
 	return errors.Join(err, s.db.Close())
 }
 
+// Address returns the network and the address of the server.
+func (s *Snapshot) Address() (network, address string) { return s.network, s.address }
+
 // Queries returns the number of row lookups sent so far.
 func (s *Snapshot) Queries() int { return s.queries }
+
+// Identity says which database this is, for a comparison with another one.
+type Identity struct {
+	Server   string // The server_uuid.
+	Database string
+	History  string // The executed GTID set, which names the servers it came from.
+}
+
+// Identity reads the identity of the source.
+func (s *Snapshot) Identity(ctx context.Context) (Identity, error) {
+	id, err := ReadIdentity(ctx, s.conn)
+	if err != nil {
+		return id, s.clean(err)
+	}
+	return id, nil
+}
+
+// ReadIdentity reads the identity behind a connection.
+func ReadIdentity(ctx context.Context, conn *sql.Conn) (Identity, error) {
+	var id Identity
+	var database sql.NullString
+	err := conn.QueryRowContext(ctx, "SELECT @@server_uuid, DATABASE(), @@global.gtid_executed").Scan(&id.Server, &database, &id.History)
+	id.Database = database.String
+	return id, err
+}
 
 // Schema loads the schema of the connected database.
 func (s *Snapshot) Schema(ctx context.Context) (*schema.Schema, error) {

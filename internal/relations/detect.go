@@ -47,7 +47,13 @@ type Finding struct {
 	// Unmapped lists type values without a table that are safe to print.
 	Unmapped []string
 	Note     string
+	// Found and Checked count the sampled values, see Weigh.
+	Found, Checked int
 }
+
+// Proven reports whether every sampled value exists in the target. It can only
+// refute a guess that the name makes already: small numbers exist in most tables.
+func (f Finding) Proven() bool { return f.Checked > 0 && f.Found == f.Checked }
 
 // Undeclared reports whether the finding should be declared or ignored. Columns
 // without any possible table are not worth a warning.
@@ -146,6 +152,17 @@ var (
 	providers = strings.Fields("external stripe paypal razorpay paddle braintree google facebook twitter github gitlab linkedin apple " +
 		"microsoft slack remote provider third foreign vendor")
 	idWords = []string{"id", "uuid", "guid", "ulid"}
+	// actions are what a person does to a row. Only after one of them does "by" name
+	// a person: order_by, sort_by and group_by are settings. The data cannot tell
+	// the two apart, because almost any small number is also the id of a user.
+	actions = strings.Fields("created updated modified edited changed deleted removed trashed archived restored approved rejected accepted " +
+		"declined denied reviewed verified validated confirmed checked assigned owned authored written posted published submitted " +
+		"requested uploaded added inserted entered recorded registered invited referred reported resolved closed opened reopened " +
+		"cancelled canceled completed finished started ended paid received sent issued signed processed handled managed moderated " +
+		"blocked banned suspended locked unlocked granted revoked marked read seen viewed scheduled booked reserved ordered " +
+		"purchased bought sold organized organised hosted taught led prepared generated imported exported triggered initiated " +
+		"performed done made given taken collected delivered picked packed shipped refunded activated deactivated enabled disabled " +
+		"pinned liked followed voted commented answered replied tested inspected audited authorized authorised maintained")
 )
 
 func (d *detector) column(t *schema.Table, col int, done map[schema.ColumnRef]bool) (Finding, bool) {
@@ -155,7 +172,7 @@ func (d *detector) column(t *schema.Table, col int, done map[schema.ColumnRef]bo
 	}
 	f := Finding{Child: t, Cols: []int{col}, Status: NoTarget}
 	last := words[len(words)-1]
-	if last == "by" || last == "to" && words[len(words)-2] == "assigned" {
+	if last == "by" && slices.Contains(actions, words[len(words)-2]) || last == "to" && words[len(words)-2] == "assigned" {
 		return d.users(f), true
 	}
 	if !slices.Contains(idWords, last) {
@@ -174,7 +191,7 @@ func (d *detector) column(t *schema.Table, col int, done map[schema.ColumnRef]bo
 			return pair, true
 		}
 	}
-	if last == "id" && subject[len(subject)-1] == "by" {
+	if last == "id" && len(subject) > 1 && subject[len(subject)-1] == "by" && slices.Contains(actions, subject[len(subject)-2]) {
 		return d.users(f), true // created_by_id
 	}
 
@@ -201,6 +218,9 @@ func (d *detector) column(t *schema.Table, col int, done map[schema.ColumnRef]bo
 				f.Status = Ambiguous
 			} else if exact && drop == 0 {
 				f.Status = Clear
+			} else if c := t.Columns[col]; narrow(c) && !narrow(f.Targets[0].Table.Columns[f.Targets[0].Cols[0]]) {
+				// Values up to 127 exist in every larger table, so they prove nothing.
+				f.Status, f.Note = Doubtful, "only a part of the name fits, and "+c.DataType+" is too small for that id"
 			}
 			return f, true
 		}
@@ -219,6 +239,9 @@ func (d *detector) column(t *schema.Table, col int, done map[schema.ColumnRef]bo
 	}
 	return f, true
 }
+
+// narrow reports whether a column holds only small numbers.
+func narrow(c schema.Column) bool { return c.DataType == "tinyint" || c.DataType == "smallint" }
 
 // users points a column such as created_by to the table of users.
 func (d *detector) users(f Finding) Finding {
@@ -442,6 +465,7 @@ func (f *Finding) Weigh(evidence []Evidence) {
 		if e.Checked == 0 {
 			continue
 		}
+		f.Found, f.Checked = f.Found+e.Found, f.Checked+e.Checked
 		parts = append(parts, fmt.Sprintf("%d of %d sampled values exist in %s", e.Found, e.Checked, f.Targets[i].Table.Name))
 		if len(evidence) == 1 && e.Found*2 < e.Checked {
 			f.Status = Doubtful

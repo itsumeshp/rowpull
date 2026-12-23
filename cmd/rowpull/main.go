@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/itsumeshp/rowpull/internal/cli"
+	"github.com/itsumeshp/rowpull/internal/ui"
 )
 
 // version is set by the release build with -ldflags "-X main.version=v0.1.0".
@@ -24,9 +25,22 @@ func main() {
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := cli.Run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
+	code := run(ctx)
 	stop()
 	os.Exit(code)
+}
+
+func run(ctx context.Context) int {
+	dir, err := os.Getwd()
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "rowpull: error: cannot find the current directory:", err)
+		return cli.ExitFailure
+	}
+	return cli.RunEnv(ctx, os.Args[1:], cli.Env{
+		Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, Dir: dir,
+		UI:             ui.Terminal(os.Stdin, os.Stderr, os.Getenv), // Stdout may go to a file or a pipe.
+		StdoutTerminal: ui.IsTerminal(os.Stdout),
+	})
 }
 
 // versionName prefers the version of the release build, then the module version

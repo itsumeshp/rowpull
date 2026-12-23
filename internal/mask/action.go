@@ -63,7 +63,7 @@ type Decision struct {
 }
 
 // Masks reports whether the decision changes values.
-func (d Decision) Masks() bool { return d.Action != Keep && d.Action != Review }
+func (d Decision) Masks() bool { return d.Action != "" && d.Action != Keep && d.Action != Review }
 
 // Shortest column that each text mask fits in with enough distinct results.
 const (
@@ -82,7 +82,7 @@ func Compatible(t *schema.Table, col int, d Decision) error {
 	if c.Generated {
 		return errors.New("generated columns are not exported, remove the entry")
 	}
-	if !d.Masks() {
+	if d.Action == Keep || d.Action == Review {
 		return nil
 	}
 	if d.Action.constant() {

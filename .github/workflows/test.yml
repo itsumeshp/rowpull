@@ -23,6 +23,8 @@ jobs:
         run: make test
         env:
           ROWPULL_REQUIRE_MYSQL: "1"
+      - name: Demo
+        run: make demo
       - name: MySQL logs
         if: failure()
         run: docker compose logs --no-color

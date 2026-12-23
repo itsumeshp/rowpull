@@ -1,0 +1,15 @@
+
+  ROWPULL   shop → users 1
+
+  ✓ DONE   users-1.sql   5 rows, 6 columns hidden
+
+  ! Not copied: 1 table shares only the phone with this record, such as
+    activity_logs. --verbose shows how to add them.
+    Hidden is not anonymous. Visible columns are real and can still identify
+    people.
+    Keep it out of git. Add this line to .gitignore: /users-*.sql
+
+  Next: load it into your local database
+        rowpull users:1 --load
+  Change what is hidden:
+        rowpull init users:1

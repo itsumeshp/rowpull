@@ -35,7 +35,12 @@ func (a Added) String() string {
 // rule. A name that is undecided in several tables gets one rule with review
 // instead of many entries. Existing entries and rules are never changed, not even
 // wrong ones.
-func Merge(s *schema.Schema, p *Policy) []Added {
+func Merge(s *schema.Schema, p *Policy) []Added { return MergeTables(s, p, nil) }
+
+// MergeTables is Merge for the given tables and those that the policy lists
+// already. The others stay out of the policy, so they block. With nil it takes
+// all tables.
+func MergeTables(s *schema.Schema, p *Policy, only []string) []Added {
 	var added []Added
 	// What a rule covers now decides which type it stands for. Without this, many
 	// new tables could turn a rule for dates into a rule for text.
@@ -43,20 +48,22 @@ func Merge(s *schema.Schema, p *Policy) []Added {
 	stands := map[string]string{}
 	for ref, o := range resolved {
 		if o.rule && o.decided {
-			stands[ref.Column().Name] = family(ref.Column())
+			stands[ref.Column().Name] = Family(ref.Column())
 		}
 	}
 	sug := newSuggester(s, decisionsOf(resolved))
 	var fresh []string // Tables that the policy did not list.
 	for _, name := range s.TableNames() {
-		if _, ok := p.Tables[name]; ok {
+		if _, ok := p.Tables[name]; ok || only != nil && !slices.Contains(only, name) {
 			continue
 		}
 		p.Tables[name] = map[string]mask.Decision{}
 		fresh = append(fresh, name)
 		for i, c := range s.Tables[name].Columns {
 			ref := schema.ColumnRef{Table: s.Tables[name], Col: i}
-			if f, ok := stands[c.Name]; ok && !c.Generated && p.Columns[c.Name].Action == mask.Keep && f != family(c) {
+			f, ok := stands[c.Name]
+			turns := ok && p.Columns[c.Name].Action == mask.Keep && f != Family(c)
+			if !c.Generated && (turns || p.hasRule(c.Name) && mask.Compatible(ref.Table, i, p.Columns[c.Name]) != nil) {
 				d := sug.suggest(ref)
 				p.set(name, c.Name, d)
 				added = append(added, Added{Table: name, Column: c.Name, Decision: d})
@@ -68,6 +75,9 @@ func Merge(s *schema.Schema, p *Policy) []Added {
 	undecided := map[string][]schema.ColumnRef{}
 	for _, name := range s.TableNames() {
 		t := s.Tables[name]
+		if _, listed := p.Tables[name]; !listed {
+			continue
+		}
 		for i, c := range t.Columns {
 			ref := schema.ColumnRef{Table: t, Col: i}
 			if c.Generated || resolved[ref].decided {
@@ -89,12 +99,12 @@ func Merge(s *schema.Schema, p *Policy) []Added {
 		common, clear := commonFamily(refs)
 		var ruled int
 		for _, ref := range refs {
-			if clear && family(ref.Column()) == common {
+			if clear && Family(ref.Column()) == common {
 				ruled++
 			}
 		}
 		for _, ref := range refs {
-			if ruled < 2 || family(ref.Column()) != common {
+			if ruled < 2 || Family(ref.Column()) != common {
 				p.set(ref.Table.Name, column, review)
 				added = append(added, Added{Table: ref.Table.Name, Column: column, Decision: review})
 			}
@@ -198,6 +208,9 @@ func suggestGroup(before mask.Decisions, group []schema.ColumnRef) mask.Decision
 // only for structurally safe columns, and review whenever it is not sure.
 func suggest(ref schema.ColumnRef) mask.Decision {
 	t, c := ref.Table, ref.Column()
+	if limitedSetting(ref) {
+		return mask.Decision{Action: mask.Keep}
+	}
 	var tries []mask.Action
 	topic := topicOf(ref)
 	if slices.Contains(t.Key, ref.Col) {
@@ -259,7 +272,7 @@ func structurallySafe(t *schema.Table, col int) bool {
 	case schema.KindInt, schema.KindDecimal, schema.KindFloat, schema.KindBit:
 		return true
 	}
-	return c.Enum != nil
+	return c.Enum != nil || strings.EqualFold(c.DataType, "set") // The schema lists all values.
 }
 
 // topic words, checked in order. A phrase matches consecutive words of the
