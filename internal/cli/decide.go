@@ -17,20 +17,6 @@ import (
 	"github.com/itsumeshp/rowpull/internal/ui"
 )
 
-// topics says how a group of columns is described, in the order of the list.
-var topics = []struct {
-	topic      policy.Topic
-	title, why string
-}{
-	{policy.Personal, "Probably personal", "The name suggests personal data."},
-	{policy.Labels, "Names and titles", "Harmless for a product, personal for a human."},
-	{policy.Content, "Text and data", "It can hold anything that people typed."},
-	{policy.Files, "Links and files", "A path or address can contain a name or a secret token."},
-	{policy.Settings, "Types, states and codes", "The app often needs the real value. Make it visible unless people fill it in."},
-	{policy.Times, "Dates and times", "A hidden date moves by up to 180 days, so the order of events is lost."},
-	{policy.Keys, "Columns that belong together", "Links join them, so they change together."},
-}
-
 // oneOff connects for each evaluation. While somebody thinks about a question,
 // no transaction stays open on the source.
 type oneOff struct{ dsn string }
@@ -296,7 +282,7 @@ func decide(ctx context.Context, cfg settings, env Env) (p *proposal, asked bool
 		kinds = append(kinds, dates)
 	}
 	options = append(options,
-		ui.Option{Label: "Choose columns myself", About: "Opens a list. Everything stays hidden until you make it visible."},
+		ui.Option{Label: "Choose columns myself", About: "Opens a list. Ticked columns stay real. Personal data starts unticked."},
 		ui.Option{Label: "Cancel", About: "Nothing is written."})
 	kinds = append(kinds, choose, cancel)
 	menu := ui.Menu{Question: "How do you want to continue?", Options: options, Page: func() []ui.Line { return append(header(cfg), page()...) },
@@ -322,7 +308,7 @@ func decide(ctx context.Context, cfg settings, env Env) (p *proposal, asked bool
 			p.keepDates(pol)
 		case choose:
 			pol, rel, err = p.choose(ctx, cfg, env)
-			if errors.Is(err, ui.ErrCancelled) {
+			if errors.Is(err, errBack) {
 				menu.Selected = at
 				continue
 			}
@@ -549,48 +535,57 @@ func (p *proposal) details(columns int) []ui.Line {
 
 // choose opens the list of columns and links.
 func (p *proposal) choose(ctx context.Context, cfg settings, env Env) (*policy.Policy, relations.Config, error) {
-	var items []ui.Item
-	var questions []policy.Question
-	add := func(group, why string, q policy.Question, confirm bool) {
-		types := typeOf(q)
-		item := ui.Item{Group: group, Name: q.Column, About: types + " in " + tablesOf(q, false), Why: tablesOf(q, true) + ": " + why}
-		if confirm {
-			item.Confirm = q.Column + " looks personal. Copy its real values?"
-		}
-		items, questions = append(items, item), append(questions, q)
-	}
+	groups := p.sc.Groups()
+	byCare := map[policy.Care][]tick{}
 	for _, q := range p.named {
-		add("Personal, found by name", "The name says that it is personal or secret.", q, true)
+		byCare[policy.LikelyPersonal] = append(byCare[policy.LikelyPersonal], tick{q: q, care: policy.LikelyPersonal})
 	}
-	for _, t := range topics {
-		for _, q := range p.unclear {
-			if q.Topic == t.topic {
-				add(t.title, t.why, q, q.Personal || t.topic == policy.Personal)
-			}
+	for _, q := range p.unclear {
+		joined := groups[q.Refs[0]] != nil
+		care := policy.CareFor(q.Refs, joined)
+		if q.Personal || q.Topic == policy.Personal {
+			care = policy.LikelyPersonal
 		}
+		// A real value next to a hidden one would break the link between them.
+		breaks := slices.ContainsFunc(groups[q.Refs[0]], func(r schema.ColumnRef) bool {
+			return p.decisions[r].Masks() && !slices.Contains(q.Refs, r)
+		})
+		byCare[care] = append(byCare[care], tick{q: q, care: care, on: care != policy.LikelyPersonal && !breaks})
+	}
+	ticks := slices.Concat(byCare[policy.AppData], byCare[policy.CheckFirst], byCare[policy.LikelyPersonal])
+	var items []ui.Item
+	for _, t := range ticks {
+		items = append(items, t.item(t.why()))
 	}
 	for _, f := range p.links {
-		items = append(items, ui.Item{Group: "Links that MySQL does not know", Name: f.String(), On: true, States: [2]string{"skip", "follow"},
+		items = append(items, ui.Item{Group: "Links that MySQL does not know, no values (tick = follow)", Name: f.String(), On: true,
 			Why: fmt.Sprintf("%d of %d sampled values exist there. Without the link, the rows behind it are missing.", f.Found, f.Checked)})
 	}
 	if len(items) == 0 {
 		return p.hidden, p.relations, nil
 	}
-	items, err := env.UI.Choose(ctx, ui.List{Title: "Which columns may show real values?", Off: "hidden", On: "visible", Items: items})
+	items, err := chooseTicks(ctx, env, "Tick what may be copied with its real value. No tick = hidden.", items, func(items []ui.Item) (out []part) {
+		for i, t := range ticks {
+			if items[i].On {
+				out = addPart(out, realPart(t.care), t.q.Refs)
+			}
+		}
+		return out
+	})
 	if err != nil {
 		return nil, relations.Config{}, err
 	}
 	pol := p.hidden.Clone()
-	for i, q := range questions {
-		if items[i].On {
-			pol.Answer(q, mask.Decision{Action: mask.Keep})
+	for i, t := range ticks {
+		if items[i].On { // Only these columns. The same name in a later table is not covered.
+			pol.Set(t.q.Refs, mask.Decision{Action: mask.Keep})
 		}
 	}
 	var links []relations.Finding
 	rel := cfg.project.Relations
 	rel.Ignore = slices.Clone(rel.Ignore)
 	for i, f := range p.links {
-		if items[len(questions)+i].On {
+		if items[len(ticks)+i].On {
 			links = append(links, f)
 		} else { // Said no, so nobody has to hear about it again.
 			rel.Ignore = append(rel.Ignore, relations.Ignore{Table: f.Child.Name, Columns: f.Child.ColumnNames(f.Cols)})

@@ -1,40 +1,40 @@
-  Which columns may show real values?
+  Tick what may be copied with its real value. No tick = hidden.
 
-  Personal, found by name
-  ❯ ○ hidden   api_token                                 char in users
-    ○ hidden   body                                      text in comments
-    ○ hidden   date_of_birth                             date in users
-    ○ hidden   email                                     varchar in users
-    ○ hidden   last_ip                                   varchar in users
-    ○ hidden   line1                                     varchar in addresses
-    ○ hidden   name                                      varchar in users
-    ○ hidden   phone                                     varchar in users
-    ○ hidden   support_notes                             text in users
-  Probably personal
-    ○ hidden   city                                      varchar in addresses
-  Names and titles
-    ○ hidden   name                                      varchar in categories, products
-    ○ hidden   label                                     varchar in product_variants
-    ○ hidden   we`ird name                               varchar in type_samples
-  Text and data
-    ○ hidden   c_binary                                  binary in type_samples
-    ○ hidden   c_blob                                    longblob in type_samples
-    ○ hidden   c_char                                    char in type_samples
-    ○ hidden   c_json                                    json in type_samples
-    ○ hidden   c_latin1                                  varchar in type_samples
-    ○ hidden   c_point                                   point in type_samples
-    ○ hidden   c_text                                    longtext in type_samples
-    ○ hidden   c_varbinary                               varbinary in type_samples
-    ○ hidden   c_varchar                                 varchar in type_samples
-    ○ hidden   select                                    varchar in type_samples
-    ○ hidden   sku                                       varchar in products
-    ○ hidden   specs                                     json in products
-  Types, states and codes
-    ○ hidden   carrier                                   varchar in shipments
-    ○ hidden   event                                     varchar in order_events
-  Dates and times
+  ❯ [x] All app data   1 of 1 ticked
+  App data
+    [x] carrier        varchar in shipments
+  Check these
+    [x] c_date         date in type_samples
+    [x] c_datetime     datetime in type_samples
+    [x] c_time         time in type_samples
+    [x] c_timestamp    timestamp in type_samples
+    [x] created_at     timestamp in users
+    [x] happened_at    datetime in order_events
+    [x] placed_at      datetime in orders
+    [x] event          varchar in order_events
+    [x] name           varchar in categories, products
+    [x] label          varchar in product_variants
+    [x] we`ird name    varchar in type_samples
+    [x] c_binary       binary in type_samples
+    [x] c_blob         longblob in type_samples
+    [x] c_char         char in type_samples
+    [x] c_json         json in type_samples
+    [x] c_latin1       varchar in type_samples
+    [x] c_point        point in type_samples
+    [x] c_text         longtext in type_samples
+    [x] c_varbinary    varbinary in type_samples
+    [x] c_varchar      varchar in type_samples
+    [x] select         varchar in type_samples
+    [x] sku            varchar in products
+    [x] specs          json in products
+  Personal, hidden for safety
+    [ ] api_token      char in users
+    [ ] body           text in comments
+    [ ] date_of_birth  date in users
+    [ ] email          varchar in users
+    [ ] last_ip        varchar in users
 
-  users: The name says that it is personal or secret.
+  Ticks or unticks all rows below "App data" at once, and no others.
 
 
-  ↑↓ move · Space change · type to search · Enter finish · Esc back
+  1 of 36 · ↑↓ move · Space tick · type to search · Enter finish · Esc back

@@ -6,7 +6,7 @@ func TestSingular(t *testing.T) {
 	for plural, want := range map[string]string{
 		"users": "user", "categories": "category", "people": "person", "children": "child", "addresses": "address",
 		"boxes": "box", "branches": "branch", "bookshelves": "bookshelf", "statuses": "status", "houses": "house",
-		"causes": "cause", "movies": "movie", "analyses": "analysis", "quizzes": "quiz", "news": "news", "series": "series",
+		"causes": "cause", "movies": "movie", "analyses": "analysis", "diagnoses": "diagnosis", "quizzes": "quiz", "news": "news", "series": "series",
 		"status": "status", "address": "address", "user": "user", "indices": "index", "caches": "cache", "s": "s",
 	} {
 		if got := Singular(plural); got != want {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -198,58 +199,40 @@ func distance(a, b string) int {
 }
 
 // review opens the list of all columns with the decisions that rowpull.json has
-// now. Only what is switched changes.
+// now. Only what is switched changes. It returns the number of changed columns.
 func (p *proposal) review(ctx context.Context, cfg settings, env Env) (changed int, err error) {
-	names := p.sc.TableNames()
-	if p.res != nil {
-		names = tableNames(p.res)
-	}
-	groups := p.sc.Groups()
-	var items []ui.Item
-	var refs [][]schema.ColumnRef
-	seen := map[schema.ColumnRef]bool{}
-	for _, name := range names {
-		t := p.sc.Tables[name]
-		for i, c := range t.Columns {
-			ref := schema.ColumnRef{Table: t, Col: i}
-			d, ok := p.decisions[ref]
-			// Visible keys and links stay out: without them the rows do not fit together.
-			if !ok || c.Generated || seen[ref] || !d.Masks() && (groups[ref] != nil || slices.Contains(t.Key, i)) {
-				continue
-			}
-			item := ui.Item{Group: name, Name: c.Name, On: !d.Masks(), About: c.DataType, Why: "Saved in rowpull.json: " + ref.String() + " is visible."}
-			columns := []schema.ColumnRef{ref}
-			if d.Masks() {
-				item.About += ", " + string(d.Action)
-				item.Why = "Saved in rowpull.json: " + ref.String() + " is hidden with " + string(d.Action) + "."
-			}
-			if g := groups[ref]; g != nil {
-				columns = g
-				item.Why += fmt.Sprintf(" Links join it with %s, which change too.", count(len(g)-1, "column"))
-			}
-			for _, r := range columns {
-				seen[r] = true
-				if policy.LooksPersonal(r) {
-					item.Confirm = c.Name + " looks personal. Copy its real values?"
-				}
-			}
-			items, refs = append(items, item), append(refs, columns)
-		}
-	}
-	if len(items) == 0 {
+	ticks := p.decided()
+	if len(ticks) == 0 {
 		return 0, nil
 	}
-	after, err := env.UI.Choose(ctx, ui.List{Title: "Your decisions so far. Change what you like.", Off: "hidden", On: "visible", Items: items})
+	var items []ui.Item
+	for _, t := range ticks {
+		items = append(items, t.item(p.saved(t)+" "+t.why()))
+	}
+	after, err := chooseTicks(ctx, env, "Your decisions so far. Tick = real value, no tick = hidden.", items, func(items []ui.Item) (out []part) {
+		for i, t := range ticks {
+			if on := items[i].On; on && !t.on {
+				out = addPart(out, realPart(t.care), p.turned(t.q.Refs, on))
+			} else if !on && t.on {
+				out = addPart(out, hiddenPart, p.turned(t.q.Refs, on))
+			}
+		}
+		return out
+	})
+	if errors.Is(err, errBack) {
+		err = ui.ErrCancelled
+	}
 	if err != nil {
 		return 0, err
 	}
 	pol := cfg.project.Policy.Clone()
-	for i := range items {
-		if items[i].On == after[i].On {
+	for i, t := range ticks {
+		if t.on == after[i].On {
 			continue
 		}
-		changed++
-		if left := pol.Change(p.sc, refs[i], after[i].On); len(left) > 0 {
+		turned := p.turned(t.q.Refs, after[i].On)
+		changed += len(turned)
+		if left := pol.Change(p.sc, turned, after[i].On); len(left) > 0 {
 			return 0, &stop{what: left[0].String() + " cannot be hidden, because no mask fits.", why: "Nothing was saved.",
 				plain: fmt.Errorf("no mask fits %s, nothing was saved", left[0])}
 		}
@@ -265,6 +248,77 @@ func (p *proposal) review(ctx context.Context, cfg settings, env Env) (changed i
 		return 0, fmt.Errorf("these choices do not fit together, nothing was saved:\n  %s", strings.Join(problems, "\n  "))
 	}
 	return changed, p.store(ctx, cfg, pol, cfg.project.Relations)
+}
+
+// decided makes a row for each column of the slice that has a decision. Columns with
+// the same name share a row if type, group and decision to show or hide are the same.
+func (p *proposal) decided() []tick {
+	names := p.sc.TableNames()
+	if p.res != nil {
+		names = tableNames(p.res)
+	}
+	groups := p.sc.Groups()
+	var ticks []tick
+	rows := map[string]int{}
+	seen := map[schema.ColumnRef]bool{}
+	for _, name := range names {
+		t := p.sc.Tables[name]
+		for i, c := range t.Columns {
+			ref := schema.ColumnRef{Table: t, Col: i}
+			d, ok := p.decisions[ref]
+			// Visible keys and links stay out: without them the rows do not fit together.
+			if !ok || c.Generated || seen[ref] || !d.Masks() && (groups[ref] != nil || slices.Contains(t.Key, i)) {
+				continue
+			}
+			row := tick{q: policy.Question{Column: c.Name, Refs: []schema.ColumnRef{ref}, Topic: policy.TopicFor(ref)}, on: !d.Masks()}
+			if g := groups[ref]; g != nil { // They change together, and with nothing else.
+				row.q.Refs, row.q.Topic = g, policy.Keys
+				row.care = policy.CareFor(g, true)
+				for _, r := range g {
+					seen[r] = true
+				}
+				ticks = append(ticks, row)
+				continue
+			}
+			row.care = policy.CareFor(row.q.Refs, false)
+			key := fmt.Sprintf("%s\x00%s\x00%d\x00%t", c.Name, policy.Family(c), row.care, row.on)
+			if at, ok := rows[key]; ok {
+				ticks[at].q.Refs = append(ticks[at].q.Refs, ref)
+				continue
+			}
+			rows[key] = len(ticks)
+			ticks = append(ticks, row)
+		}
+	}
+	slices.SortStableFunc(ticks, func(a, b tick) int {
+		return cmp.Or(cmp.Compare(a.care, b.care), cmp.Compare(a.q.Column, b.q.Column))
+	})
+	return ticks
+}
+
+// saved says what rowpull.json does with a row now.
+func (p *proposal) saved(t tick) string {
+	if t.on {
+		return "Real now."
+	}
+	var masks []string
+	for _, ref := range t.q.Refs {
+		if d := p.decisions[ref]; d.Masks() && !slices.Contains(masks, string(d.Action)) {
+			masks = append(masks, string(d.Action))
+		}
+	}
+	return "Hidden now with " + strings.Join(masks, " or ") + "."
+}
+
+// turned returns the columns that are not yet as wanted.
+func (p *proposal) turned(refs []schema.ColumnRef, on bool) []schema.ColumnRef {
+	var out []schema.ColumnRef
+	for _, ref := range refs {
+		if d, ok := p.decisions[ref]; !ok || d.Masks() == on {
+			out = append(out, ref)
+		}
+	}
+	return out
 }
 
 // isSetting reports whether 'keep app settings' covers a question.

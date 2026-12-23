@@ -77,3 +77,48 @@ func TestIdentifier(t *testing.T) {
 		}
 	}
 }
+
+func TestCareFor(t *testing.T) {
+	flag := column("is_mobile_verified", "tinyint", 0)
+	flag.Boolean = true
+	gender := column("gender", "enum", 0)
+	gender.Enum = []string{"f", "m"}
+	status := column("status", "enum", 0)
+	status.Enum = []string{"draft", "live"}
+	for _, tt := range []struct {
+		ref    schema.ColumnRef
+		joined bool
+		want   Care
+	}{
+		{only("fairs", column("theme_color", "varchar", 20)), false, AppData},
+		{only("fairs", column("price", "decimal", 0)), false, AppData},
+		{only("fairs", column("index_no", "int", 0)), false, AppData},
+		{only("fairs", status), false, AppData},
+		{only("fairs", flag), false, AppData},
+		{only("fairs", column("title", "varchar", 100)), false, CheckFirst},
+		{only("products", column("name", "varchar", 100)), false, CheckFirst},
+		{only("fairs", column("coupon_code", "varchar", 20)), false, CheckFirst},
+		{only("fairs", column("event", "varchar", 20)), false, CheckFirst},
+		{only("fairs", column("created_at", "datetime", 0)), false, CheckFirst},
+		{only("fairs", column("specs", "json", 0)), false, CheckFirst},
+		{only("fairs", column("event_url", "varchar", 200)), false, CheckFirst},
+		{only("fairs", column("theme_color", "varchar", 20)), true, CheckFirst},
+		{only("genders", column("type", "varchar", 20)), false, LikelyPersonal},
+		{only("diagnosis", column("score", "int", 0)), false, LikelyPersonal},
+		{only("diagnoses", column("title", "varchar", 100)), false, LikelyPersonal},
+		{only("users", column("name", "varchar", 100)), false, LikelyPersonal},
+		{only("users", column("email", "varchar", 100)), true, LikelyPersonal},
+		{only("users", gender), false, LikelyPersonal},
+		{only("users", column("blood_type", "varchar", 5)), false, LikelyPersonal},
+		{only("users", column("city_name", "varchar", 50)), false, LikelyPersonal},
+		{only("users", column("salary", "decimal", 0)), false, LikelyPersonal},
+	} {
+		if got := CareFor([]schema.ColumnRef{tt.ref}, tt.joined); got != tt.want {
+			t.Errorf("%s: %d, want %d", tt.ref, got, tt.want)
+		}
+	}
+	mixed := []schema.ColumnRef{only("products", column("name", "varchar", 100)), only("users", column("name", "varchar", 100))}
+	if CareFor(mixed, false) != LikelyPersonal {
+		t.Error("one personal column makes the whole row personal")
+	}
+}

@@ -247,16 +247,16 @@ func TestReviewEarlierDecisions(t *testing.T) {
 	if fmt.Sprint(before) != fmt.Sprint(p.file()) && fmt.Sprint(before.Policy.Tables) != fmt.Sprint(p.file().Policy.Tables) {
 		t.Error("a decision changed without an answer")
 	}
-	in := press(step{text: list, keys: "option_name" + space}, step{text: "● visible  option_name", keys: enter})
+	in := press(step{text: list, keys: "option_name" + space}, step{text: "[x] option_name", keys: enter}, step{text: isRight, keys: enter})
 	expect(t, p.run(in, "init", "fairs:24"), cli.ExitOK, "1 decision changed")
 	if got := p.actions("fair_fields"); got["option_name"] != mask.Keep || got["required"] == mask.Keep {
 		t.Errorf("fields: %v", got)
 	}
 	// Something personal needs a second answer.
-	in = press(step{text: list, keys: "mobile_number" + space}, step{text: "Copy its real values?", keys: "n"}, step{text: "○ hidden   mobile_number", keys: enter})
+	in = press(step{text: list, keys: "mobile_number" + space}, step{text: "Copy its real values?", keys: "n"}, step{text: "[ ] mobile_number", keys: enter})
 	expect(t, p.run(in, "init", "fairs:24"), cli.ExitOK, "0 decisions changed")
 	// Hiding works as well.
-	in = press(step{text: list, keys: "index_no" + space}, step{text: "○ hidden   index_no", keys: enter})
+	in = press(step{text: list, keys: "index_no" + space}, step{text: "[ ] index_no", keys: enter}, step{text: "Hidden from now on (1)", keys: enter})
 	expect(t, p.run(in, "init", "fairs:24"), cli.ExitOK, "1 decision changed")
 	if got := p.actions("fair_fields")["index_no"]; got == mask.Keep {
 		t.Error("index_no is still visible")

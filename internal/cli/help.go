@@ -56,8 +56,8 @@ const helpFlags = `Commands:
   rowpull <seed>                       export one row and what belongs to it
   rowpull init [seed]                  only decide, and export nothing. Not needed before
                                        an export. Without a seed it is about all tables.
-                                       If all is decided, it lists the decisions, and you
-                                       can change them.
+                                       If all is decided, it lists the decisions with a
+                                       tick for each real value, and you can change them.
                                        Without a terminal it writes suggestions and exits.
   rowpull policy check                 fail unless every column is decided (for CI)
   rowpull policy init --policy FILE    add undecided columns to a separate policy file

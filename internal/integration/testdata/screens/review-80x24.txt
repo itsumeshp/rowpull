@@ -1,24 +1,24 @@
-  Your decisions so far. Change what you like.
+  Your decisions so far. Tick = real value, no tick = hidden.
 
-  fair_fields
-  ❯ ● visible  option_name         varchar
-    ● visible  index_no            int
-    ● visible  order_by            int
-    ● visible  required            varchar
-  fairs
-    ○ hidden   title               varchar, redact
-    ● visible  event_type          varchar
-    ○ hidden   event_url           varchar, fixed
-    ● visible  theme_color         varchar
-    ● visible  status              enum
-    ● visible  is_mobile_verified  tinyint
-    ○ hidden   starts_at           datetime, date_shift
-  users
-    ○ hidden   name                varchar, person_name
-    ○ hidden   mobile_number       varchar, phone
-    ○ hidden   created_at          datetime, date_shift
+  ❯ [x] All app data        8 of 8 ticked
+  App data
+    [x] event_type          varchar in fairs
+    [x] index_no            int in fair_fields
+    [x] is_mobile_verified  tinyint in fairs
+    [x] option_name         varchar in fair_fields
+    [x] order_by            int in fair_fields
+    [x] required            varchar in fair_fields
+    [x] status              enum in fairs
+    [x] theme_color         varchar in fairs
+  Check these
+    [ ] created_at          datetime in users
+    [ ] event_url           varchar in fairs
+    [ ] starts_at           datetime in fairs
+    [ ] title               varchar in fairs
+  Personal, hidden for safety
+    [ ] mobile_number       varchar in users
 
-  Saved in rowpull.json: fair_fields.option_name is visible.
+  Ticks or unticks all rows below "App data" at once, and no others.
 
 
-  ↑↓ move · Space change · type to search · Enter finish · Esc back
+  1 of 15 · ↑↓ move · Space tick · type to search · Enter finish · Esc back

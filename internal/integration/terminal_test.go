@@ -373,10 +373,20 @@ func TestTerminalScreens(t *testing.T) {
 			r.press(esc)
 			r.waitFor(question)
 			r.press(down + down + down + enter)
-			shot("choose-columns", r.waitFor("Which columns may"))
-			r.press(space)
+			shot("choose-columns", r.waitFor("Tick what may"))
+			r.press("\x1b[F") // End.
+			shot("choose-links", r.waitFor("Without the link"))
+			r.press("last_ip" + space)
 			shot("confirm", r.waitFor("Press y"))
-			r.press("n" + esc)
+			r.press("y")
+			r.waitFor("[x] last_ip")
+			r.press(enter)
+			shot("check", r.waitFor(isRight))
+			r.press(esc)
+			r.waitFor("Tick what may")
+			r.press("last_ip")
+			r.waitFor("[x] last_ip") // Going back keeps the ticks.
+			r.press(esc + esc)
 			r.waitFor(question)
 			r.press("\x1b[H" + enter) // Home.
 			shot("done", r.end(0, "--load"))
@@ -418,7 +428,7 @@ func TestTerminalLeftover(t *testing.T) {
 func TestTerminalCancel(t *testing.T) {
 	list := func(r *terminal) {
 		r.press(down + down + down + enter)
-		r.waitFor("Which columns may")
+		r.waitFor("Tick what may")
 	}
 	for name, leave := range map[string]func(r *terminal){
 		"Ctrl+C":              func(r *terminal) { r.press("\x03") },
@@ -460,11 +470,18 @@ func TestTerminalResize(t *testing.T) {
 		}
 	}
 	r.press(down + down + down + enter)
-	r.waitFor("Which columns may")
+	r.waitFor("Tick what may")
 	if screen := change(40, 12, "Esc back"); !strings.Contains(screen, "❯") {
 		t.Errorf("the selected line is gone:\n%s", screen)
 	}
-	change(100, 30, "api_token")
+	change(100, 30, "All app data")
+	r.press(enter)
+	r.waitFor(isRight)
+	for _, size := range [][2]int{{44, 14}, {80, 24}} {
+		if screen := change(size[0], size[1], isRight); strings.Count(screen, isRight) != 1 || !strings.Contains(screen, "more (d lists them)") && size[1] == 14 {
+			t.Errorf("%v:\n%s", size, screen)
+		}
+	}
 	r.press(enter)
 	r.end(0, "DONE")
 }
@@ -532,7 +549,15 @@ func TestTerminalHostileNames(t *testing.T) {
 	r.press(esc)
 	r.waitFor(question)
 	r.press(down + down + enter)
-	r.waitFor("Which columns may")
+	r.waitFor("Tick what may")
+	r.press(enter)
+	r.waitFor(isRight)
+	r.press("d")
+	r.waitFor("All columns")
+	r.press(esc)
+	r.waitFor(isRight)
+	r.press(enter)
+	r.waitFor("CHECK THIS") // The strange column holds the hidden name.
 	r.press(enter)
 	check(r, 0, "DONE")
 	check(p.terminal(80, 24, "parents:1", "--dry-run", "--verbose"), 0, "TOTAL")
@@ -574,7 +599,9 @@ func TestTerminalFindAndReview(t *testing.T) {
 	r = p.terminal(80, 24, "init", "fairs:24")
 	p.snapshot("review-80x24", r.waitFor("Esc back"))
 	r.press("title" + space)
-	r.waitFor("● visible  title")
+	r.waitFor("[x] title")
+	r.press(enter)
+	p.snapshot("review-check-80x24", r.waitFor(isRight))
 	r.press(enter)
 	p.snapshot("reviewed-80x24", r.end(0, "1 decision changed"))
 }

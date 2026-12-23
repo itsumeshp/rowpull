@@ -21,6 +21,17 @@ type Menu struct {
 	Page func() []Line
 	// Details, if set, are shown when the user presses d.
 	Details func() (title string, lines []Line)
+	Leave   string // What Esc does. Empty means "cancel".
+	// Full shows the page and the question on the second screen, so that nothing of
+	// them stays behind.
+	Full bool
+}
+
+func (m Menu) leave() string {
+	if m.Leave == "" {
+		return "cancel"
+	}
+	return m.Leave
 }
 
 // Ask shows a menu and returns the chosen position.
@@ -52,7 +63,7 @@ func (u *UI) Ask(ctx context.Context, m Menu) (int, error) {
 		if columns < 54 {
 			help = "Enter select · "
 		}
-		lines = append(lines, S(Dim, "  "+help+"Esc cancel"))
+		lines = append(lines, S(Dim, "  "+help+"Esc "+m.leave()))
 		lines = lines[max(0, len(lines)-rows+1):] // The cursor cannot go above the screen.
 		var b strings.Builder
 		if drawn > 0 {
@@ -80,14 +91,17 @@ func (u *UI) Ask(ctx context.Context, m Menu) (int, error) {
 	details := false
 	for {
 		var chosen bool
-		err := u.session(false, func() error {
-			if details { // The other screen is gone, and the size may have changed.
-				details = false
+		err := u.session(m.Full, func() error {
+			if m.Full {
+				columns, rows = u.Size()
+				page()
+			} else if details { // The other screen is gone, and the size may have changed.
 				if c, r := u.Size(); c != columns || r != rows {
 					columns, rows = c, r
 					page()
 				}
 			}
+			details = false
 			for {
 				draw()
 				k, err := u.next(ctx, columns, rows)
@@ -119,6 +133,9 @@ func (u *UI) Ask(ctx context.Context, m Menu) (int, error) {
 				}
 			}
 		})
+		if m.Full && (err != nil || chosen) {
+			return at, err
+		}
 		if err != nil || chosen {
 			u.write(up(drawn - 1))
 			if err == nil {
@@ -128,13 +145,18 @@ func (u *UI) Ask(ctx context.Context, m Menu) (int, error) {
 		}
 		title, lines := m.Details()
 		if err := u.Show(ctx, title, lines); err != nil {
-			u.write(up(drawn - 1))
+			if !m.Full {
+				u.write(up(drawn - 1))
+			}
 			return at, err
 		}
 	}
 }
 
 func (u *UI) askNumber(ctx context.Context, m Menu) (int, error) {
+	if m.Full && m.Page != nil {
+		u.Print(m.Page()...)
+	}
 	u.PrintWhole(L("  " + m.Question))
 	for i, o := range m.Options {
 		u.PrintWhole(L(fmt.Sprintf("  %d) %s", i+1, o.Label)))
@@ -144,9 +166,9 @@ func (u *UI) askNumber(ctx context.Context, m Menu) (int, error) {
 			}
 		}
 	}
-	hint := fmt.Sprintf("  Type a number, or q to cancel. Enter alone is %d:", m.Selected+1)
+	hint := fmt.Sprintf("  Type a number, or q to %s. Enter alone is %d:", m.leave(), m.Selected+1)
 	if m.Details != nil {
-		hint = fmt.Sprintf("  Type a number, d for details, or q to cancel. Enter alone is %d:", m.Selected+1)
+		hint = fmt.Sprintf("  Type a number, d for details, or q to %s. Enter alone is %d:", m.leave(), m.Selected+1)
 	}
 	for {
 		answer, err := u.line(ctx, hint)

@@ -1,24 +1,24 @@
-  Which columns may show real values?
+  Tick what may be copied with its real value. No tick = hid…   search: last_ip
 
-  Personal, found by name
-  ❯ ○ hidden   api_token                   char in users
-    ○ hidden   body                        text in comments
-    ○ hidden   date_of_birth               date in users
-    ○ hidden   email                       varchar in users
-    ○ hidden   last_ip                     varchar in users
-    ○ hidden   line1                       varchar in addresses
-    ○ hidden   name                        varchar in users
-    ○ hidden   phone                       varchar in users
-    ○ hidden   support_notes               text in users
-  Probably personal
-    ○ hidden   city                        varchar in addresses
-  Names and titles
-    ○ hidden   name                        varchar in categories, products
-    ○ hidden   label                       varchar in product_variants
-    ○ hidden   we`ird name                 varchar in type_samples
-  Text and data
+  Personal, hidden for safety
+  ❯ [ ] last_ip        varchar in users
 
-  api_token looks personal. Copy its real values? Press y to confirm, any
-  other key to leave it hidden.
 
-  ↑↓ move · Space change · type to search · Enter finish · Esc back
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  last_ip looks personal. Copy its real values? Press y to confirm, any
+  other key to leave it unticked.
+
+  1 of 1 · ↑↓ move · Space tick · type to search · Enter finish · Esc back

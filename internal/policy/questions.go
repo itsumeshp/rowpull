@@ -65,8 +65,8 @@ func (p *Policy) Questions(s *schema.Schema, only []string) []Question {
 			}
 			o.rule = o.rule && o.refused == ""
 			// Equal names of another type are another question.
-			key := strings.Join([]string{c.Name, family(c), map[bool]string{true: "rule"}[o.rule]}, "\x00")
-			q := Question{Column: c.Name, Rule: o.rule, Topic: topicFor(ref)}
+			key := strings.Join([]string{c.Name, Family(c), map[bool]string{true: "rule"}[o.rule]}, "\x00")
+			q := Question{Column: c.Name, Rule: o.rule, Topic: TopicFor(ref)}
 			if g := groups[ref]; g != nil {
 				key = "group\x00" + g[0].String()
 				q.Topic = Keys
@@ -76,7 +76,7 @@ func (p *Policy) Questions(s *schema.Schema, only []string) []Question {
 				keys = append(keys, key)
 			}
 			byKey[key].Refs = append(byKey[key].Refs, ref)
-			byKey[key].Personal = byKey[key].Personal || topicFor(ref) == Personal
+			byKey[key].Personal = byKey[key].Personal || TopicFor(ref) == Personal
 			// One table can make a harmless name personal.
 			byKey[key].Topic = max(byKey[key].Topic, q.Topic)
 		}
@@ -105,9 +105,9 @@ var (
 	settingKinds = map[string]bool{"char": true, "varchar": true, "tinytext": true, "enum": true, "set": true}
 )
 
-// topicFor sorts a column by its name and type. It only decides how a question
+// TopicFor sorts a column by its name and type. It only decides how a question
 // is asked, never what the answer is.
-func topicFor(ref schema.ColumnRef) Topic {
+func TopicFor(ref schema.ColumnRef) Topic {
 	c := ref.Column()
 	words := schema.Words(c.Name)
 	last := ""
@@ -161,7 +161,7 @@ func MaskFor(s *schema.Schema, refs []schema.ColumnRef) (mask.Decision, bool) {
 		}
 	case strings.EqualFold(c.DataType, "set"):
 		tries = act(mask.Null)
-	case c.Kind == schema.KindString && (topicFor(refs[0]) == Settings || topicOf(refs[0]) == "identifier"):
+	case c.Kind == schema.KindString && (TopicFor(refs[0]) == Settings || topicOf(refs[0]) == "identifier"):
 		tries = act(mask.Hash, mask.Redact)
 	case c.Kind == schema.KindString, c.Kind == schema.KindBinary, c.Kind == schema.KindJSON:
 		tries = act(mask.Redact, mask.Hash, mask.Null)

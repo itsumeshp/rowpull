@@ -1,40 +1,40 @@
-  Which columns may show real values?
+  Tick what may be copied with its real value. No tick = hidden.   search: last_ip
 
-  Personal, found by name
-  ❯ ○ hidden   api_token                                 char in users
-    ○ hidden   body                                      text in comments
-    ○ hidden   date_of_birth                             date in users
-    ○ hidden   email                                     varchar in users
-    ○ hidden   last_ip                                   varchar in users
-    ○ hidden   line1                                     varchar in addresses
-    ○ hidden   name                                      varchar in users
-    ○ hidden   phone                                     varchar in users
-    ○ hidden   support_notes                             text in users
-  Probably personal
-    ○ hidden   city                                      varchar in addresses
-  Names and titles
-    ○ hidden   name                                      varchar in categories, products
-    ○ hidden   label                                     varchar in product_variants
-    ○ hidden   we`ird name                               varchar in type_samples
-  Text and data
-    ○ hidden   c_binary                                  binary in type_samples
-    ○ hidden   c_blob                                    longblob in type_samples
-    ○ hidden   c_char                                    char in type_samples
-    ○ hidden   c_json                                    json in type_samples
-    ○ hidden   c_latin1                                  varchar in type_samples
-    ○ hidden   c_point                                   point in type_samples
-    ○ hidden   c_text                                    longtext in type_samples
-    ○ hidden   c_varbinary                               varbinary in type_samples
-    ○ hidden   c_varchar                                 varchar in type_samples
-    ○ hidden   select                                    varchar in type_samples
-    ○ hidden   sku                                       varchar in products
-    ○ hidden   specs                                     json in products
-  Types, states and codes
-    ○ hidden   carrier                                   varchar in shipments
-    ○ hidden   event                                     varchar in order_events
-  Dates and times
-
-  api_token looks personal. Copy its real values? Press y to confirm, any other key to leave it hidden.
+  Personal, hidden for safety
+  ❯ [ ] last_ip        varchar in users
 
 
-  ↑↓ move · Space change · type to search · Enter finish · Esc back
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  last_ip looks personal. Copy its real values? Press y to confirm, any other key to leave it unticked.
+
+
+  1 of 1 · ↑↓ move · Space tick · type to search · Enter finish · Esc back

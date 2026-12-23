@@ -1,0 +1,13 @@
+
+  Check this before it is saved.
+
+  Real values (1)
+    fairs.title
+
+  Is this right?
+  ❯ Save
+    Go back to the list
+    Cancel
+
+  The choices go into rowpull.json.
+  ↑↓ move · Enter select · d details · Esc go back

@@ -167,8 +167,8 @@ func (d *demo) story() error {
 		return err
 	}
 
-	d.heading("Somebody keeps it by mistake. It holds the customer's email, so the export stops again")
-	if err := d.rowpull("2\n1\n\n", cli.ExitOK, "SAVED", "init", seed); err != nil {
+	d.heading("Somebody leaves its tick on by mistake. It holds the customer's email, so the export stops again")
+	if err := d.rowpull("2\n\n\n", cli.ExitOK, "SAVED", "init", seed); err != nil {
 		return err
 	}
 	if err := os.Remove(exported); err != nil {

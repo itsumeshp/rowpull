@@ -1,0 +1,24 @@
+  Tick what may be copied with its real value. No tick = hidden.
+
+    [x] c_varchar      varchar in type_samples
+    [x] select         varchar in type_samples
+    [x] sku            varchar in products
+    [x] specs          json in products
+  Personal, hidden for safety
+    [ ] api_token      char in users
+    [ ] body           text in comments
+    [ ] date_of_birth  date in users
+    [ ] email          varchar in users
+    [ ] last_ip        varchar in users
+    [ ] line1          varchar in addresses
+    [ ] name           varchar in users
+    [ ] phone          varchar in users
+    [ ] support_notes  text in users
+    [ ] city           varchar in addresses
+  Links that MySQL does not know, no values (tick = follow)
+  ❯ [x] comments(commentable_id, commentable_type) -> comments(id) or orders(i…
+
+  202 of 202 sampled values exist there. Without the link, the rows behind
+  it are missing.
+
+  36 of 36 · ↑↓ move · Space tick · type to search · Enter finish · Esc back

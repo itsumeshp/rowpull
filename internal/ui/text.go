@@ -154,7 +154,7 @@ func Wrap(text string, cells int) []string {
 
 // ascii holds the replacements for terminals without UTF-8.
 var ascii = strings.NewReplacer("✓", "*", "❯", ">", "→", "->", "…", "~", "├─", "|-", "└─", "`-", "│", "|", "──", "--",
-	"↑↓", "up/down", "●", "[x]", "○", "[ ]", "·", "-")
+	"↑↓", "up/down", "·", "-")
 
 // render turns a line into bytes. It never takes more than cells.
 func (u *UI) render(l Line, cells int) string {

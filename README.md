@@ -74,11 +74,11 @@ The first time, rowpull shows what it found and asks one question:
 - **Hide everything unclear.** The safest answer, and the one that Enter picks. Ids, links, numbers, yes/no columns and fixed lists (`ENUM`, `SET`) stay real unless their name looks personal. Hidden dates move by up to 180 days, so their order is lost.
 - **Hide personal data, keep app settings.** Also keeps short text that looks like a setting by its name, such as `event_type` or `theme_color`. Your app is more likely to work with the copy. Text can hold anything, so press `d` and read the list first.
 - **The same with real dates.** Dates such as `created_at` stay real too. Birth dates stay hidden.
-- **Choose columns myself.** A list to make single columns visible. What you don't touch stays hidden.
+- **Choose columns myself.** A list with ticks. A ticked column is copied with its real value, an unticked one is hidden. App data and everything that does not look personal starts ticked, so look through "Check these". Personal data starts unticked, and each tick there needs a `y`. Before anything is saved, you see every column that will be real.
 
 The answer goes into `rowpull.json`. It holds no data and no password, so commit it for your team. Later exports ask nothing. If a table has a new column, rowpull asks about that one.
 
-To change an earlier answer, run `rowpull init orders:48213`. It lists every column with its decision.
+To change an earlier answer, run `rowpull init orders:48213`. It shows the same list with your saved decisions, and saves nothing before you have seen what changes.
 
 In a pipe or in CI, rowpull never asks. It refuses to export until every column is decided.
 

@@ -79,12 +79,8 @@ func TextSetting(ref schema.ColumnRef) bool {
 	if len(words) == 0 {
 		return false
 	}
-	table := schema.Words(ref.Table.Name)
-	for i, w := range table {
-		table[i] = schema.Singular(w)
-	}
-	if mentions(table, "unsure", "birth", "identifier", "secret") {
-		return false // The type of a gender or of a disability tells it.
+	if personalTable(ref.Table) {
+		return false
 	}
 	last := words[len(words)-1]
 	switch {
@@ -127,8 +123,62 @@ func workingValue(c schema.Column) (string, bool) {
 
 // LooksPersonal reports whether showing a column deserves a second question.
 func LooksPersonal(ref schema.ColumnRef) bool {
+	if limitedSetting(ref) {
+		return false // An index_no and is_mobile_verified only sound like it.
+	}
 	d := suggest(ref)
-	return topicFor(ref) == Personal || d.Masks()
+	// A blood_type is personal, although it ends like the name of a setting.
+	return TopicFor(ref) == Personal || d.Masks() || mentions(schema.Words(ref.Column().Name), "unsure")
+}
+
+// Care says how much thought it takes to show the real values of columns.
+type Care int
+
+// Care, from least to most.
+const (
+	AppData        Care = iota // Name and type look like settings of the application.
+	CheckFirst                 // Not personal by name, but it could hold anything.
+	LikelyPersonal             // At least one column looks personal.
+)
+
+// CareFor sorts columns that are shown or hidden together. joined says that
+// relations tie them to other columns.
+func CareFor(refs []schema.ColumnRef, joined bool) Care {
+	care := AppData
+	for _, ref := range refs {
+		// The title of a diagnosis is personal, although "title" says nothing.
+		if LooksPersonal(ref) || joined && keyTopicOf(ref) != "" || personalTable(ref.Table) && !limitedSetting(ref) {
+			return LikelyPersonal
+		}
+		if joined || !TextSetting(ref) && !plainValue(ref) {
+			care = CheckFirst
+		}
+	}
+	return care
+}
+
+// plainValue recognises columns whose type leaves no room for text: numbers, yes or
+// no, and fixed lists. A key is left out, and so is a table about something personal.
+func plainValue(ref schema.ColumnRef) bool {
+	c := ref.Column()
+	if slices.Contains(ref.Table.Key, ref.Col) || personalTable(ref.Table) {
+		return false
+	}
+	switch c.Kind {
+	case schema.KindInt, schema.KindDecimal, schema.KindFloat, schema.KindBit:
+		return true
+	}
+	return c.Enum != nil || strings.EqualFold(c.DataType, "set")
+}
+
+// personalTable reports whether a table is about something personal in itself. The
+// type of a gender or of a disability tells it.
+func personalTable(t *schema.Table) bool {
+	words := schema.Words(t.Name)
+	for i, w := range words {
+		words[i] = schema.Singular(w)
+	}
+	return mentions(words, "unsure", "birth", "identifier", "secret")
 }
 
 // Listable reports whether the keys of a table may be shown to somebody who is
@@ -172,11 +222,18 @@ func Identifier(ref schema.ColumnRef) string {
 	return ""
 }
 
-// Change is what a person switched while reviewing earlier decisions.
-func (p *Policy) Change(s *schema.Schema, refs []schema.ColumnRef, visible bool) []schema.ColumnRef {
+// Change is what a person switched while reviewing earlier decisions. Each column gets
+// the mask that suits it. Only related columns need a common one.
+func (p *Policy) Change(s *schema.Schema, refs []schema.ColumnRef, visible bool) (left []schema.ColumnRef) {
 	if visible {
 		p.Set(refs, mask.Decision{Action: mask.Keep})
 		return nil
 	}
-	return p.AnswerMask(s, Question{Column: refs[0].Column().Name, Refs: refs})
+	if len(refs) > 0 && s.Groups()[refs[0]] != nil {
+		return p.AnswerMask(s, Question{Column: refs[0].Column().Name, Refs: refs})
+	}
+	for _, ref := range refs {
+		left = append(left, p.AnswerMask(s, Question{Column: ref.Column().Name, Refs: []schema.ColumnRef{ref}})...)
+	}
+	return left
 }

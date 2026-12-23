@@ -1,0 +1,40 @@
+  Tick what may be copied with its real value. No tick = hidden.
+
+    [x] c_timestamp    timestamp in type_samples
+    [x] created_at     timestamp in users
+    [x] happened_at    datetime in order_events
+    [x] placed_at      datetime in orders
+    [x] event          varchar in order_events
+    [x] name           varchar in categories, products
+    [x] label          varchar in product_variants
+    [x] we`ird name    varchar in type_samples
+    [x] c_binary       binary in type_samples
+    [x] c_blob         longblob in type_samples
+    [x] c_char         char in type_samples
+    [x] c_json         json in type_samples
+    [x] c_latin1       varchar in type_samples
+    [x] c_point        point in type_samples
+    [x] c_text         longtext in type_samples
+    [x] c_varbinary    varbinary in type_samples
+    [x] c_varchar      varchar in type_samples
+    [x] select         varchar in type_samples
+    [x] sku            varchar in products
+    [x] specs          json in products
+  Personal, hidden for safety
+    [ ] api_token      char in users
+    [ ] body           text in comments
+    [ ] date_of_birth  date in users
+    [ ] email          varchar in users
+    [ ] last_ip        varchar in users
+    [ ] line1          varchar in addresses
+    [ ] name           varchar in users
+    [ ] phone          varchar in users
+    [ ] support_notes  text in users
+    [ ] city           varchar in addresses
+  Links that MySQL does not know, no values (tick = follow)
+  ❯ [x] comments(commentable_id, commentable_type) -> comments(id) or orders(id) or products(id)
+
+  202 of 202 sampled values exist there. Without the link, the rows behind it are missing.
+
+
+  36 of 36 · ↑↓ move · Space tick · type to search · Enter finish · Esc back

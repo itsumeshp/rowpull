@@ -48,7 +48,7 @@ func MergeTables(s *schema.Schema, p *Policy, only []string) []Added {
 	stands := map[string]string{}
 	for ref, o := range resolved {
 		if o.rule && o.decided {
-			stands[ref.Column().Name] = family(ref.Column())
+			stands[ref.Column().Name] = Family(ref.Column())
 		}
 	}
 	sug := newSuggester(s, decisionsOf(resolved))
@@ -62,7 +62,7 @@ func MergeTables(s *schema.Schema, p *Policy, only []string) []Added {
 		for i, c := range s.Tables[name].Columns {
 			ref := schema.ColumnRef{Table: s.Tables[name], Col: i}
 			f, ok := stands[c.Name]
-			turns := ok && p.Columns[c.Name].Action == mask.Keep && f != family(c)
+			turns := ok && p.Columns[c.Name].Action == mask.Keep && f != Family(c)
 			if !c.Generated && (turns || p.hasRule(c.Name) && mask.Compatible(ref.Table, i, p.Columns[c.Name]) != nil) {
 				d := sug.suggest(ref)
 				p.set(name, c.Name, d)
@@ -99,12 +99,12 @@ func MergeTables(s *schema.Schema, p *Policy, only []string) []Added {
 		common, clear := commonFamily(refs)
 		var ruled int
 		for _, ref := range refs {
-			if clear && family(ref.Column()) == common {
+			if clear && Family(ref.Column()) == common {
 				ruled++
 			}
 		}
 		for _, ref := range refs {
-			if ruled < 2 || family(ref.Column()) != common {
+			if ruled < 2 || Family(ref.Column()) != common {
 				p.set(ref.Table.Name, column, review)
 				added = append(added, Added{Table: ref.Table.Name, Column: column, Decision: review})
 			}
