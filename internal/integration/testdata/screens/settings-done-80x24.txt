@@ -1,0 +1,22 @@
+  ✓ Found 4 linked rows in 3 tables
+    fairs 1
+    └─ fair_fields 2, users 1
+
+  Personal and unclear data that will be hidden
+    users.name           →  Tezeve Berizilo
+    users.mobile_number  →  +9996592643858
+    + 8 more columns
+
+  ❯ Hide personal data, keep 4 app settings
+
+  ✓ DONE   fairs-24.sql   4 rows, 6 columns hidden
+
+    Hidden is not anonymous. Visible columns are real and can still identify
+    people.
+    Your choices are saved in rowpull.json. The next export asks nothing.
+    Keep it out of git. Add this line to .gitignore: /fairs-*.sql
+
+  Next: load it into your local database
+        rowpull fairs:24 --load
+  Change what is hidden:
+        rowpull init fairs:24

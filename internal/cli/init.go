@@ -39,7 +39,7 @@ func parseInitArgs(args []string) (settings, error) {
 		return cfg, errors.New("use 'rowpull init orders:48213', or 'rowpull init' for all tables")
 	}
 	if len(seeds) == 1 {
-		if cfg.seed, err = seed.Parse(seeds[0]); err != nil {
+		if cfg.seed, err = parseSeed(seeds[0]); err != nil {
 			return cfg, err
 		}
 	}
@@ -58,13 +58,25 @@ func runSetup(ctx context.Context, cfg settings, env Env) error {
 		if cfg.masker, err = mask.NewMasker(cfg.maskKey); err != nil {
 			return err
 		}
-		env.UI.Print(header(cfg)...)
-		if err := decide(ctx, cfg, env); err != nil {
+		if !cfg.picked {
+			env.UI.Print(header(cfg)...)
+		}
+		cfg.pol = cfg.project.Policy
+		p, asked, err := decide(ctx, cfg, env)
+		if err != nil {
 			return err
 		}
-		env.UI.Print(nil, ui.Line{{Style: ui.Good, Text: "  ✓ SAVED   "}, {Style: ui.Bold, Text: name}}, nil)
+		saved := ""
+		if !asked { // Everything has a decision, so this is about changing one.
+			n, err := p.review(ctx, cfg, env)
+			if err != nil {
+				return err
+			}
+			saved = "   " + count(n, "decision") + " changed"
+		}
+		env.UI.Print(nil, ui.Line{{Style: ui.Good, Text: "  ✓ SAVED   "}, {Style: ui.Accent, Text: name}, {Text: saved}}, nil)
 		if cfg.seed.Table != "" {
-			env.UI.PrintWhole(ui.Line{{Style: ui.Bold, Text: "  Next:  "}, {Style: ui.Accent, Text: "rowpull " + quoteArg(cfg.seed.Table+":"+cfg.seed.Raw)}}, nil)
+			env.UI.PrintWhole(ui.Line{{Text: "  Next:  "}, {Style: ui.Accent, Text: cfg.exportCommand()}}, nil)
 		}
 		return nil
 	}
@@ -88,7 +100,7 @@ func (c settings) initCommand() string {
 	if c.seed.Table == "" {
 		return "rowpull init"
 	}
-	return "rowpull init " + quoteArg(c.seed.Table+":"+c.seed.Raw)
+	return "rowpull init " + strings.TrimPrefix(c.exportCommand(), "rowpull ")
 }
 
 // quoteArg makes an argument safe to paste into a shell.
@@ -216,32 +228,21 @@ func seedKey(sc *schema.Schema, s seed.Seed) (*schema.Table, []schema.Value, err
 
 // unknownTable names tables that look similar.
 func unknownTable(sc *schema.Schema, wanted seed.Seed) error {
-	name := wanted.Table
-	s := &stop{what: "There is no table \"" + name + "\", or this user cannot read it.",
-		plain: fmt.Errorf("unknown table %q, or this user cannot read it", name)}
-	want := strings.TrimSuffix(strings.ToLower(name), "s")
-	var near []string
-	for _, t := range sc.TableNames() {
-		if lower := strings.ToLower(t); len(want) > 2 && strings.Contains(lower, want) || len(lower) > 3 && strings.Contains(want, strings.TrimSuffix(lower, "s")) {
-			near = append(near, t)
-		}
+	plain := fmt.Sprintf("unknown table %q, or this user cannot read it", wanted.Table)
+	s := &stop{what: "There is no table \"" + wanted.Table + "\", or this user cannot read it."}
+	if names := near(sc, wanted.Table); len(names) > 0 {
+		s.why = "Did you mean one of these?\n  " + strings.Join(names, "\n  ")
+		s.next = settings{seed: seed.Seed{Table: names[0], Raw: wanted.Raw}}.exportCommand()
+		plain += ". Similar tables: " + strings.Join(names, ", ")
 	}
-	const most = 5
-	if len(near) > 0 {
-		far := func(t string) int { return max(len(t)-len(name), len(name)-len(t)) }
-		slices.SortStableFunc(near, func(a, b string) int { return far(a) - far(b) })
-		s.next = settings{seed: seed.Seed{Table: near[0], Raw: wanted.Raw}}.exportCommand()
-		s.why = "Did you mean one of these?\n  " + strings.Join(near[:min(most, len(near))], "\n  ")
-	}
+	s.plain = errors.New(plain)
 	return s
 }
 
 func collect(ctx context.Context, snap *source.Snapshot, sc *schema.Schema, cfg settings, table *schema.Table, key []schema.Value) (*slice.Result, error) {
 	res, err := slice.Collect(ctx, sc, snap, table, key, cfg.opts)
 	if errors.Is(err, slice.ErrSeedNotFound) {
-		key := strings.Join(table.ColumnNames(table.Key), ", ")
-		return nil, &stop{what: "There is no such row in " + table.Name + ".", why: "rowpull looked for the given value in the key (" + key + "). Is the id right, and is this the right database?",
-			plain: fmt.Errorf("no row in %s has the given key (%s)", table.Name, key)}
+		return nil, noRow(ctx, snap, sc, cfg, table)
 	}
 	return res, err
 }

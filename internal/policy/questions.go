@@ -30,6 +30,9 @@ type Question struct {
 	Refs   []schema.ColumnRef // The undecided columns, never empty.
 	Rule   bool               // The answer goes to the rule for the name.
 	Topic  Topic
+	// Setting is set when all columns look like settings of the application, but
+	// their type can hold any text. Only a person can decide to keep them.
+	Setting bool
 	// Personal is set when a column of the question looks personal, whatever the topic.
 	Personal bool
 }
@@ -81,6 +84,7 @@ func (p *Policy) Questions(s *schema.Schema, only []string) []Question {
 	var out []Question
 	for _, key := range keys {
 		q := *byKey[key]
+		q.Setting = !slices.ContainsFunc(q.Refs, func(r schema.ColumnRef) bool { return groups[r] != nil || !TextSetting(r) })
 		if only == nil || slices.ContainsFunc(q.Refs, func(r schema.ColumnRef) bool { return slices.Contains(only, r.Table.Name) }) {
 			out = append(out, q)
 		}
@@ -155,6 +159,8 @@ func MaskFor(s *schema.Schema, refs []schema.ColumnRef) (mask.Decision, bool) {
 		if len(c.Enum) > 0 {
 			tries = append(tries, fixed(c.Enum[0]))
 		}
+	case strings.EqualFold(c.DataType, "set"):
+		tries = act(mask.Null)
 	case c.Kind == schema.KindString && (topicFor(refs[0]) == Settings || topicOf(refs[0]) == "identifier"):
 		tries = act(mask.Hash, mask.Redact)
 	case c.Kind == schema.KindString, c.Kind == schema.KindBinary, c.Kind == schema.KindJSON:
@@ -164,6 +170,9 @@ func MaskFor(s *schema.Schema, refs []schema.ColumnRef) (mask.Decision, bool) {
 	default:
 		tries = append(act(mask.Null), fixed("0"))
 		tries = append(tries, act(mask.Hash)...)
+	}
+	if v, ok := workingValue(c); ok && s.Groups()[refs[0]] == nil {
+		tries = append([]mask.Decision{fixed(v)}, tries...)
 	}
 	// What init itself would suggest is better, if it is a mask.
 	if d := suggest(refs[0]); d.Masks() && s.Groups()[refs[0]] == nil {

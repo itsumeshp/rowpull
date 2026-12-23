@@ -37,7 +37,7 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 	}
 	if !cfg.started {
 		cfg.started = true
-		if env.UI != nil {
+		if env.UI != nil && !cfg.picked {
 			env.UI.Print(header(cfg)...)
 		}
 		if cfg.project != nil && cfg.project.disk != nil {
@@ -54,6 +54,7 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 	if err != nil {
 		return err
 	}
+	cfg.pol = pol
 	if pol != nil && cfg.masker == nil {
 		if cfg.masker, err = mask.NewMasker(cfg.maskKey); err != nil {
 			return err
@@ -133,7 +134,7 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 	if len(open) > 0 && cfg.usesProject() && env.UI != nil && !cfg.dryRun && !cfg.decided {
 		closeSource()
 		working()
-		if err := decide(ctx, cfg, env); err != nil {
+		if _, _, err := decide(ctx, cfg, env); err != nil {
 			return err
 		}
 		cfg.decided = true

@@ -1,0 +1,24 @@
+  Your decisions so far. Change what you like.
+
+  fair_fields
+  ❯ ● visible  option_name         varchar
+    ● visible  index_no            int
+    ● visible  order_by            int
+    ● visible  required            varchar
+  fairs
+    ○ hidden   title               varchar, redact
+    ● visible  event_type          varchar
+    ○ hidden   event_url           varchar, fixed
+    ● visible  theme_color         varchar
+    ● visible  status              enum
+    ● visible  is_mobile_verified  tinyint
+    ○ hidden   starts_at           datetime, date_shift
+  users
+    ○ hidden   name                varchar, person_name
+    ○ hidden   mobile_number       varchar, phone
+    ○ hidden   created_at          datetime, date_shift
+
+  Saved in rowpull.json: fair_fields.option_name is visible.
+
+
+  ↑↓ move · Space change · type to search · Enter finish · Esc back

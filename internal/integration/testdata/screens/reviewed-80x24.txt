@@ -1,0 +1,6 @@
+
+  ROWPULL   shop → fairs 24
+
+  ✓ SAVED   rowpull.json   1 decision changed
+
+  Next:  rowpull fairs:24

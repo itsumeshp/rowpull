@@ -208,6 +208,9 @@ func suggestGroup(before mask.Decisions, group []schema.ColumnRef) mask.Decision
 // only for structurally safe columns, and review whenever it is not sure.
 func suggest(ref schema.ColumnRef) mask.Decision {
 	t, c := ref.Table, ref.Column()
+	if limitedSetting(ref) {
+		return mask.Decision{Action: mask.Keep}
+	}
 	var tries []mask.Action
 	topic := topicOf(ref)
 	if slices.Contains(t.Key, ref.Col) {
@@ -269,7 +272,7 @@ func structurallySafe(t *schema.Table, col int) bool {
 	case schema.KindInt, schema.KindDecimal, schema.KindFloat, schema.KindBit:
 		return true
 	}
-	return c.Enum != nil
+	return c.Enum != nil || strings.EqualFold(c.DataType, "set") // The schema lists all values.
 }
 
 // topic words, checked in order. A phrase matches consecutive words of the

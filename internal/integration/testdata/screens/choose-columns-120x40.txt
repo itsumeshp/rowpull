@@ -23,7 +23,6 @@
     ○ hidden   c_json                                    json in type_samples
     ○ hidden   c_latin1                                  varchar in type_samples
     ○ hidden   c_point                                   point in type_samples
-    ○ hidden   c_set                                     set in type_samples
     ○ hidden   c_text                                    longtext in type_samples
     ○ hidden   c_varbinary                               varbinary in type_samples
     ○ hidden   c_varchar                                 varchar in type_samples
@@ -33,6 +32,7 @@
   Types, states and codes
     ○ hidden   carrier                                   varchar in shipments
     ○ hidden   event                                     varchar in order_events
+  Dates and times
 
   users: The name says that it is personal or secret.
 

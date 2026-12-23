@@ -13,10 +13,11 @@ import (
 // words, because not every terminal shows them.
 type Style int
 
-// Styles. The colours are the basic ones, which every theme adapts.
+// Styles. The colours are the basic ones, which every theme adapts. There is no
+// bold without a colour: many themes give such text a colour of their own, often
+// red, and then a title looks like an error. Red is only for a failed command.
 const (
 	Plain Style = iota
-	Bold
 	Dim
 	Good   // Green and bold.
 	Warn   // Yellow and bold, for markers only: yellow text is hard to read on white.
@@ -24,7 +25,7 @@ const (
 	Accent // Cyan.
 )
 
-var codes = map[Style]string{Bold: "1", Dim: "2", Good: "1;32", Warn: "1;33", Bad: "1;31", Accent: "36"}
+var codes = map[Style]string{Dim: "2", Good: "1;32", Warn: "1;33", Bad: "1;31", Accent: "36"}
 
 // Span is text in one style.
 type Span struct {

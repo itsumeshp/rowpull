@@ -21,18 +21,19 @@ func helpTopic(args []string) (string, bool) {
 
 var helpTexts = map[string]string{"": helpMain, "policy": helpPolicy, "relations": helpRelations, "safety": helpSafety, "flags": helpFlags}
 
-const helpMain = `rowpull copies one row, and everything it needs, out of a MySQL database.
-Personal data is masked first.
+const helpMain = `rowpull copies one row, and everything it needs, out of MySQL. It masks personal data.
 
   rowpull orders:48213         copy order 48213 into orders-48213.sql
 
 First tell it where the data is:
   export ROWPULL_DSN='user:password@tcp(host:3306)/database'
 
-The first time it shows what it found and asks one question. Enter hides everything
-that is personal or unclear. The answer is saved in rowpull.json.
+The first time it asks one question. Enter hides everything personal or unclear.
+The answer is saved in rowpull.json.
 
 Examples:
+  rowpull orders                           pick one of the highest ids
+  rowpull init orders:48213                change what is hidden
   rowpull orders:48213 --load              put it into your local database
   rowpull orders:48213 --dry-run           only show what would be copied and masked
   rowpull 'order_items:order_id=1,line_no=2'   composite key: name every key column
@@ -55,6 +56,8 @@ const helpFlags = `Commands:
   rowpull <seed>                       export one row and what belongs to it
   rowpull init [seed]                  only decide, and export nothing. Not needed before
                                        an export. Without a seed it is about all tables.
+                                       If all is decided, it lists the decisions, and you
+                                       can change them.
                                        Without a terminal it writes suggestions and exits.
   rowpull policy check                 fail unless every column is decided (for CI)
   rowpull policy init --policy FILE    add undecided columns to a separate policy file
@@ -63,6 +66,7 @@ const helpFlags = `Commands:
 
 Seed:
   orders:48213                      table with a one column key
+  orders                            pick from the highest ids, on a terminal only
   order_items:order_id=1,line_no=2  composite key: name every key column, any order
                                     write a comma in a value as \, and a backslash as \\
   files:0xCAFE                      binary key, given as hex
@@ -251,7 +255,9 @@ rowpull.json, or in a separate file for --relations, which replaces them:
   An export warns about columns that look like relations, such as user_id or
   created_by, but are neither declared nor ignored. It is a guess from names and
   is never followed. "ignore" marks columns that were reviewed and are no
-  relations. To get a draft of a separate file, then edit it:
+  relations. Tables that share only a phone, an email or a username are mentioned
+  too, and an entry under "foreign_keys" makes rowpull follow them.
+  To get a draft of a separate file, then edit it:
     rowpull relations suggest > draft.json
   The list goes to stderr. The draft contains the relations that are declared already.
   Type names are read from the data and

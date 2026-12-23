@@ -16,13 +16,14 @@
     users.name   →  Tezeve Berizilo
     users.email  →  ucwtcwmdumeyopu63@example.test
     users.phone  →  +9996592643858
-    + 33 more columns
+    + 32 more columns
 
   How do you want to continue?
-  ❯ Hide everything unclear (recommended)
-    Same, but keep real dates
+  ❯ Hide everything unclear (safest)
+    Hide personal data, keep 1 app setting
+    Hide personal data, keep 1 app setting and real dates
     Choose columns myself
     Cancel
 
-  Safe. Hidden dates move by up to 180 days, so their order is lost.
+  Real: ids, links, numbers, yes/no and fixed lists. Hidden dates move.
   ↑↓ move · Enter select · d details · Esc cancel

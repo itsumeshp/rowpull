@@ -105,6 +105,7 @@ type Column struct {
 	Precision int // DECIMAL only.
 	Scale     int // DECIMAL only.
 	Unsigned  bool
+	Boolean   bool // TINYINT(1) or BIT(1), which is how MySQL stores yes and no.
 
 	// Length is the size in characters, or in bytes for TEXT, BLOB and binary
 	// types. It is the number of bits for BIT.

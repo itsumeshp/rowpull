@@ -93,6 +93,7 @@ func loadColumns(ctx context.Context, q Querier, database string, s *Schema) err
 		if c.Kind == KindBit {
 			c.Length = c.Precision
 		}
+		c.Boolean = strings.HasPrefix(columnType, "tinyint(1)") || columnType == "bit(1)"
 		if strings.EqualFold(c.DataType, "enum") {
 			c.Enum = parseEnum(columnType)
 		}

@@ -320,6 +320,9 @@ func (r *terminal) end(code int, texts ...string) string {
 	if len(r.unknown) > 0 {
 		r.t.Errorf("unexpected control sequences: %v", r.unknown)
 	}
+	for _, problem := range badStyles(string(r.raw)) {
+		r.t.Error(problem)
+	}
 	for _, secret := range []string{"throwaway", "asha@example.test", "Asha Example", "+1 555 0100 501"} {
 		if strings.Contains(string(r.raw), secret) {
 			r.t.Errorf("the screen shows %q", secret)
@@ -361,7 +364,7 @@ func TestTerminalScreens(t *testing.T) {
 			shot("details", r.waitFor("Esc back"))
 			r.press(esc)
 			r.waitFor(question)
-			r.press(down + down + enter)
+			r.press(down + down + down + enter)
 			shot("choose-columns", r.waitFor("Which columns may"))
 			r.press(space)
 			shot("confirm", r.waitFor("Press y"))
@@ -406,7 +409,7 @@ func TestTerminalLeftover(t *testing.T) {
 // Every way out leaves the terminal as it was, and no file.
 func TestTerminalCancel(t *testing.T) {
 	list := func(r *terminal) {
-		r.press(down + down + enter)
+		r.press(down + down + down + enter)
 		r.waitFor("Which columns may")
 	}
 	for name, leave := range map[string]func(r *terminal){
@@ -448,7 +451,7 @@ func TestTerminalResize(t *testing.T) {
 			t.Errorf("%v: the question is there %d times:\n%s", size, n, screen)
 		}
 	}
-	r.press(down + down + enter)
+	r.press(down + down + down + enter)
 	r.waitFor("Which columns may")
 	if screen := change(40, 12, "Esc back"); !strings.Contains(screen, "❯") {
 		t.Errorf("the selected line is gone:\n%s", screen)
@@ -545,4 +548,25 @@ func TestTerminalWithPipe(t *testing.T) {
 	if !slices.Contains(strings.Split(out.stdout, "\n"), "COMMIT;") {
 		t.Error("the SQL is not complete")
 	}
+}
+
+// The screens of a first user who knows only the name of a table.
+func TestTerminalFindAndReview(t *testing.T) {
+	p := newFair(t)
+	r := p.terminal(80, 24, "fairs")
+	p.snapshot("choose-record-80x24", r.waitFor("Esc cancel"))
+	r.press(enter)
+	r.waitFor(question)
+	r.press(down)
+	p.snapshot("settings-80x24", r.waitFor("Also real:"))
+	r.press(enter)
+	p.snapshot("settings-done-80x24", r.end(0, "rowpull init"))
+	p.snapshot("not-found-80x24", p.terminal(80, 24, "fairs:1").end(1, "Next:"))
+	p.snapshot("shared-value-80x24", p.terminal(80, 24, "users:1").end(0, "rowpull init"))
+	r = p.terminal(80, 24, "init", "fairs:24")
+	p.snapshot("review-80x24", r.waitFor("Esc back"))
+	r.press("title" + space)
+	r.waitFor("● visible  title")
+	r.press(enter)
+	p.snapshot("reviewed-80x24", r.end(0, "1 decision changed"))
 }

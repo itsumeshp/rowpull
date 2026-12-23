@@ -1,0 +1,11 @@
+
+  ROWPULL   shop → fairs
+
+  Which id of fairs? The highest are first.
+  ❯ 24
+    22
+    Cancel
+
+  The highest id, so probably the newest. For another one, run: rowpull
+  fairs:ID
+  ↑↓ move · Enter select · Esc cancel

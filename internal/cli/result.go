@@ -44,7 +44,7 @@ func showDone(cfg settings, env Env, v *view, res *slice.Result, decisions mask.
 		name = shorten(env.Dir, path)
 	}
 	env.UI.Print(nil)
-	env.UI.PrintWhole(ui.Line{{Style: ui.Good, Text: "  ✓ DONE   "}, {Style: ui.Bold, Text: name}, {Text: "   " + summary(res, decisions)}})
+	env.UI.PrintWhole(ui.Line{{Style: ui.Good, Text: "  ✓ DONE   "}, {Style: ui.Accent, Text: name}, {Text: "   " + summary(res, decisions)}})
 	v.limits(res, policy)
 	if cfg.decided {
 		v.aside("Your choices are saved in " + cfg.project.name + ". The next export asks nothing.")
@@ -58,11 +58,16 @@ func showDone(cfg settings, env Env, v *view, res *slice.Result, decisions mask.
 	if !cfg.load {
 		env.UI.PrintWhole(nil, ui.L("  Next: load it into your local database"), ui.S(ui.Accent, "        "+cfg.exportCommand()+" --load"))
 	}
+	if cfg.usesProject() {
+		env.UI.PrintWhole(ui.L("  Change what is hidden:"), ui.S(ui.Accent, "        "+cfg.initCommand()))
+	}
 	env.UI.Print(nil)
 }
 
 // exportCommand is the short command for the record.
-func (c settings) exportCommand() string { return "rowpull " + quoteArg(c.seed.Table+":"+c.seed.Raw) }
+func (c settings) exportCommand() string {
+	return strings.TrimSuffix("rowpull "+quoteArg(c.seed.Table+":"+c.seed.Raw), ":")
+}
 
 // loadScreen shows the target, asks, and writes the slice into it.
 func loadScreen(ctx context.Context, cfg settings, env Env, v *view, target *load.Target, table *schema.Table, res *slice.Result, declared []*schema.Relation, related bool, decisions mask.Decisions, policy bool) error {
@@ -88,7 +93,7 @@ func loadScreen(ctx context.Context, cfg settings, env Env, v *view, target *loa
 	done()
 
 	field := func(name, value string) ui.Line {
-		return ui.Line{{Text: "    " + ui.Pad(name, 14)}, {Style: ui.Bold, Text: value}}
+		return ui.Line{{Text: "    " + ui.Pad(name, 14)}, {Style: ui.Accent, Text: value}}
 	}
 	lines := []ui.Line{nil, ui.S(ui.Warn, "  This will WRITE into"), nil,
 		field("database", target.Database),
@@ -160,7 +165,7 @@ func loadScreen(ctx context.Context, cfg settings, env Env, v *view, target *loa
 	if err != nil {
 		return loadStopped(err, strings.Join(plan.Triggers(existing), ", "), cfg, target)
 	}
-	env.UI.Print(nil, ui.Line{{Style: ui.Good, Text: "  ✓ LOADED   "}, {Style: ui.Bold, Text: target.Database}, {Text: "   " + counts.String()}}, nil)
+	env.UI.Print(nil, ui.Line{{Style: ui.Good, Text: "  ✓ LOADED   "}, {Style: ui.Accent, Text: target.Database}, {Text: "   " + counts.String()}}, nil)
 	env.UI.Print(ui.L("  See it:  database " + target.Database + " at " + target.Address()))
 	env.UI.PrintWhole(ui.S(ui.Accent, "           "+lookup(cfg.seed, table, decisions)), nil)
 	return nil

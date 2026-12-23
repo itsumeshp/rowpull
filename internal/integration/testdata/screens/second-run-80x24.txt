@@ -1,7 +1,7 @@
 
   ROWPULL   shop → orders 48213
 
-  ✓ DONE   orders-48213.sql   37 rows, 36 columns hidden
+  ✓ DONE   orders-48213.sql   37 rows, 35 columns hidden
 
     Hidden is not anonymous. Visible columns are real and can still identify
     people.
@@ -9,3 +9,5 @@
 
   Next: load it into your local database
         rowpull orders:48213 --load
+  Change what is hidden:
+        rowpull init orders:48213

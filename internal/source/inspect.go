@@ -40,6 +40,30 @@ func (s *Snapshot) Distinct(ctx context.Context, t *schema.Table, col, limit int
 	return out, nil
 }
 
+// Highest returns the highest values of a table's integer key, in falling order.
+// It walks the index of the key and stops at the limit, so the size of the table
+// does not matter.
+func (s *Snapshot) Highest(ctx context.Context, t *schema.Table, limit int, timeout time.Duration) (out []string, err error) {
+	ref := columnRef(t.Columns[t.Key[0]])
+	rows, err := s.conn.QueryContext(ctx, "SELECT "+timeHint(timeout)+" "+ref+" FROM "+schema.QuoteIdent(t.Name)+
+		" AS t ORDER BY "+ref+" DESC LIMIT "+strconv.Itoa(limit))
+	if err != nil {
+		return nil, s.inspectError(err)
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, s.clean(err)
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, s.inspectError(err)
+	}
+	return out, nil
+}
+
 // Reference describes a possible relation to test with Sample.
 type Reference struct {
 	Child, Parent         *schema.Table

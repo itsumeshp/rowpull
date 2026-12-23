@@ -33,10 +33,10 @@ func (u *UI) Ask(ctx context.Context, m Menu) (int, error) {
 	columns, rows := u.Size()
 	draw := func() {
 		var lines []Line
-		lines = append(lines, S(Bold, "  "+m.Question))
+		lines = append(lines, S(Plain, "  "+m.Question))
 		for i, o := range m.Options {
 			if i == at {
-				lines = append(lines, Line{{Accent, "  ❯ "}, {Bold, o.Label}})
+				lines = append(lines, Line{{Accent, "  ❯ "}, {Accent, o.Label}})
 			} else {
 				lines = append(lines, L("    "+o.Label))
 			}
@@ -122,7 +122,7 @@ func (u *UI) Ask(ctx context.Context, m Menu) (int, error) {
 		if err != nil || chosen {
 			u.write(up(drawn - 1))
 			if err == nil {
-				u.Print(Line{{Accent, "  ❯ "}, {Bold, m.Options[at].Label}})
+				u.Print(Line{{Accent, "  ❯ "}, {Accent, m.Options[at].Label}})
 			}
 			return at, err
 		}
@@ -180,7 +180,7 @@ func (u *UI) Show(ctx context.Context, title string, lines []Line) error {
 			columns, rows := u.Size()
 			body := rows - 4
 			top = max(0, min(top, len(lines)-body))
-			u.frame(columns, S(Bold, "  "+title), lines[top:min(top+body, len(lines))], body,
+			u.frame(columns, S(Plain, "  "+title), lines[top:min(top+body, len(lines))], body,
 				S(Dim, "  "+position(top, body, len(lines))+"↑↓ scroll · Esc back"))
 			k, err := u.next(ctx, columns, rows)
 			if err != nil {

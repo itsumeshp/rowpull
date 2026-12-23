@@ -16,6 +16,7 @@ import (
 	"github.com/itsumeshp/rowpull/internal/dump"
 	"github.com/itsumeshp/rowpull/internal/load"
 	"github.com/itsumeshp/rowpull/internal/mask"
+	"github.com/itsumeshp/rowpull/internal/policy"
 	"github.com/itsumeshp/rowpull/internal/relations"
 	"github.com/itsumeshp/rowpull/internal/schema"
 	"github.com/itsumeshp/rowpull/internal/seed"
@@ -63,8 +64,11 @@ type settings struct {
 	existing   load.Existing
 	yes        bool
 	sameServer bool
-	project    *project     // Nil without a rowpull.json.
-	started    bool         // The header was shown.
+	project    *project // Nil without a rowpull.json.
+	started    bool     // The header was shown.
+	terminal   bool     // Somebody can read and answer.
+	picked     bool     // The record was chosen from a list, below a header.
+	pol        *policy.Policy
 	decided    bool         // The user has just answered.
 	masker     *mask.Masker // Kept while questions are asked, so that examples stay true.
 }
@@ -96,6 +100,11 @@ func RunEnv(ctx context.Context, args []string, env Env) int {
 		return ExitOK
 	}
 	cfg, err := parseArgs(args)
+	cfg.terminal = env.UI != nil
+	if err == nil && cfg.seed.Table != "" && cfg.seed.Raw == "" && !cfg.terminal {
+		err = fmt.Errorf("bad seed: %s names a table and no record. Use table:id, for example %s:48213, or table:col1=a,col2=b for a composite key. "+
+			"On a terminal rowpull offers a list", cfg.seed.Table, cfg.seed.Table)
+	}
 	if err != nil {
 		var s *stop
 		if env.UI != nil && !errors.As(err, &s) {
@@ -125,7 +134,13 @@ func RunEnv(ctx context.Context, args []string, env Env) int {
 	default:
 		do = runPolicy
 	}
-	if err := do(ctx, cfg, env); err != nil {
+	if cfg.seed.Table != "" && cfg.seed.Raw == "" {
+		err = pick(ctx, &cfg, env)
+	}
+	if err == nil {
+		err = do(ctx, cfg, env)
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			err = errors.Join(ui.ErrInterrupted, err)
 		}
@@ -181,7 +196,7 @@ func parseArgs(args []string) (settings, error) {
 		}
 		return cfg, &stop{what: "Which record do you want?", why: "Give a table and an id, for example order 48213:", next: "rowpull orders:48213", plain: plain}
 	}
-	if cfg.seed, err = seed.Parse(seeds[0]); err != nil {
+	if cfg.seed, err = parseSeed(seeds[0]); err != nil {
 		return cfg, err
 	}
 	if err := checkLimits(cfg.opts); err != nil {
@@ -203,6 +218,14 @@ func parseArgs(args []string) (settings, error) {
 		return cfg, errors.New("--yes, --existing and --allow-same-server only work together with --load")
 	}
 	return cfg, nil
+}
+
+// parseSeed also accepts a table alone. Then the record is chosen from a list.
+func parseSeed(arg string) (seed.Seed, error) {
+	if arg != "" && !strings.Contains(arg, ":") {
+		return seed.Seed{Table: arg}, nil
+	}
+	return seed.Parse(arg)
 }
 
 // parseMixed allows flags before and after plain arguments. The flag package
@@ -254,7 +277,7 @@ func (c *settings) complete(env Env) error {
 			return &stop{what: "rowpull does not know your local database yet.",
 				why:     "Tell it once in this terminal. The tables must exist, so run your migrations there first.",
 				example: setVariable(local, "user:password@tcp(127.0.0.1:3306)/database"),
-				next:    "rowpull " + quoteArg(c.seed.Table+":"+c.seed.Raw) + " --load",
+				next:    c.exportCommand() + " --load",
 				plain:   fmt.Errorf("--load needs your local database. Run: export %s='user:password@tcp(127.0.0.1:3306)/database'", local)}
 		}
 	}

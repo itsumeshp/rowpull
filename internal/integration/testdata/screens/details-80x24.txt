@@ -12,13 +12,13 @@
     └─ addresses 3, coupons 1
 
   Links that MySQL does not know
-  Guessed from names, and every sampled value exists in the other table.
+  Guessed from names. The sampled values exist there, but small
+  numbers often do by chance, so read the list.
 
     comments(commentable_id, commentable_type) -> comments(id) or
       orders(id) or products(id) (202 of 202 values)
 
-  Columns
+  App settings, if you choose to keep them
+  Chosen by name and type. Their values were not looked at.
 
-    addresses
-
-  1 to 20 of 65 · ↑↓ scroll · Esc back
+  1 to 20 of 71 · ↑↓ scroll · Esc back

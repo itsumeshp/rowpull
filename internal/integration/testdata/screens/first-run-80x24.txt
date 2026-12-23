@@ -4,21 +4,20 @@
   ✓ Found 37 linked rows in 15 tables
     orders 1
     ├─ order_items 3
-    │  ├─ products 3 ── categories 4
-    │  └─ shipment_items 2, product_variants 2
-    + 9 more tables
+    + 13 more tables
     also follows 1 link that MySQL does not know
 
   Personal and unclear data that will be hidden
     users.name   →  Tezeve Berizilo
     users.email  →  ucwtcwmdumeyopu63@example.test
-    + 34 more columns
+    + 33 more columns
 
   How do you want to continue?
-  ❯ Hide everything unclear (recommended)
-    Same, but keep real dates
+  ❯ Hide everything unclear (safest)
+    Hide personal data, keep 1 app setting
+    Hide personal data, keep 1 app setting and real dates
     Choose columns myself
     Cancel
 
-  Safe. Hidden dates move by up to 180 days, so their order is lost.
+  Real: ids, links, numbers, yes/no and fixed lists. Hidden dates move.
   ↑↓ move · Enter select · d details · Esc cancel

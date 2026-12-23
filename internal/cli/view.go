@@ -82,7 +82,7 @@ func (v *view) busy(text string) func() {
 
 // header names the tool, the database and the record.
 func header(cfg settings) []ui.Line {
-	what := cfg.seed.Table + " " + cfg.seed.Raw
+	what := strings.TrimSpace(cfg.seed.Table + " " + cfg.seed.Raw)
 	if cfg.seed.Table == "" {
 		what = "all tables"
 	}
@@ -90,7 +90,7 @@ func header(cfg settings) []ui.Line {
 	if dsn, err := mysql.ParseDSN(cfg.dsn); err == nil && dsn.DBName != "" {
 		line = line.Add(ui.Plain, dsn.DBName).Add(ui.Dim, " → ")
 	}
-	return []ui.Line{nil, line.Add(ui.Bold, what)}
+	return []ui.Line{nil, line.Add(ui.Accent, what)}
 }
 
 // stop is an error with a friendly form for the terminal: what happened, why, and
@@ -114,7 +114,7 @@ func fail(env Env, cfg settings, err error) {
 	var s *stop
 	// A failure with an uncertain result must not look like a harmless cancel.
 	if found := errors.As(err, &s); !found && (errors.Is(err, ui.ErrInterrupted) || errors.Is(err, ui.ErrCancelled)) {
-		env.UI.Print(nil, ui.Line{{Style: ui.Bold, Text: "  Cancelled."}, {Text: " " + cfg.undone()}}, nil)
+		env.UI.Print(nil, ui.Line{{Text: "  Cancelled."}, {Text: " " + cfg.undone()}}, nil)
 		return
 	} else if !found {
 		what, why, _ := strings.Cut(err.Error(), ": ")
@@ -130,9 +130,9 @@ func fail(env Env, cfg settings, err error) {
 	lines := []ui.Line{nil}
 	for i, part := range ui.Wrap(s.what, columns-15) {
 		if i == 0 {
-			lines = append(lines, ui.Line{{Style: ui.Bad, Text: "  STOPPED   "}, {Style: ui.Bold, Text: part}})
+			lines = append(lines, ui.Line{{Style: ui.Bad, Text: "  STOPPED   "}, {Text: part}})
 		} else {
-			lines = append(lines, ui.S(ui.Bold, "            "+part))
+			lines = append(lines, ui.L("            "+part))
 		}
 	}
 	if s.why != "" {
@@ -152,7 +152,7 @@ func fail(env Env, cfg settings, err error) {
 		env.UI.PrintWhole(nil, ui.S(ui.Accent, "    "+s.example))
 	}
 	if s.next != "" {
-		env.UI.PrintWhole(nil, ui.Line{{Style: ui.Bold, Text: "  Next:  "}, {Style: ui.Accent, Text: s.next}})
+		env.UI.PrintWhole(nil, ui.Line{{Text: "  Next:  "}, {Style: ui.Accent, Text: s.next}})
 	}
 	env.UI.Print(nil)
 }
@@ -193,7 +193,7 @@ func setVariable(name, value string) string {
 func noSource(variable string, c *settings) error {
 	next := "rowpull orders:48213"
 	if c.seed.Table != "" {
-		next = "rowpull " + quoteArg(c.seed.Table+":"+c.seed.Raw)
+		next = c.exportCommand()
 	}
 	return &stop{
 		what:    "rowpull does not know where your data is yet.",

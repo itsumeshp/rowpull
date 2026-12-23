@@ -11,11 +11,17 @@
     └─ order_events 4, comments 3, type_samples 3, shipments 1, users 4, addresses 3, coupons 1
 
   Links that MySQL does not know
-  Guessed from names, and every sampled value exists in the other table.
+  Guessed from names. The sampled values exist there, but small
+  numbers often do by chance, so read the list.
 
     comments(commentable_id, commentable_type) -> comments(id) or orders(id) or products(id) (202 of 202 values)
 
-  Columns
+  App settings, if you choose to keep them
+  Chosen by name and type. Their values were not looked at.
+
+    shipments.carrier
+
+  Columns, with everything unclear hidden
 
     addresses
       hidden   line1, city
@@ -30,11 +36,5 @@
       visible  code, percent_off
     order_events
       hidden   event, happened_at
-      visible  order_id
-    order_items
-      visible  order_id, line_no, product_id, variant_code, quantity, unit_price, line_total
-    orders
-      hidden   placed_at
-      visible  id, user_id, shipping_address_id, coupon_code, subtotal, tax, total
 
-  1 to 36 of 59 · ↑↓ scroll · Esc back
+  1 to 36 of 65 · ↑↓ scroll · Esc back

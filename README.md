@@ -12,19 +12,18 @@ $ rowpull orders:48213
   ✓ Found 37 linked rows in 15 tables
     orders 1
     ├─ order_items 3
-    │  ├─ products 3 ── categories 4
-    │  └─ shipment_items 2, product_variants 2
-    + 9 more tables
+    + 13 more tables
     also follows 1 link that MySQL does not know
 
   Personal and unclear data that will be hidden
     users.name   →  Sigase Narupigi
     users.email  →  u2twldtjr6fzw3q56@example.test
-    + 34 more columns
+    + 33 more columns
 
   How do you want to continue?
-  ❯ Hide everything unclear (recommended)
-    Same, but keep real dates
+  ❯ Hide everything unclear (safest)
+    Hide personal data, keep 1 app setting
+    Hide personal data, keep 1 app setting and real dates
     Choose columns myself
     Cancel
 ```
@@ -66,16 +65,20 @@ export ROWPULL_DSN='reader:password@tcp(db.example.com:3306)/shop'
 
 ```bash
 rowpull orders:48213              # writes orders-48213.sql
+rowpull orders                    # lists the highest ids, and you pick one
 rowpull orders:48213 --dry-run    # only shows what would be copied and masked
 ```
 
 The first time, rowpull shows what it found and asks one question:
 
-- **Hide everything unclear.** The safe answer, and the one that Enter picks. Hidden dates move by up to 180 days, so their order is lost.
-- **Same, but keep real dates.** Dates such as `created_at` stay real. Birth dates stay hidden.
+- **Hide everything unclear.** The safest answer, and the one that Enter picks. Ids, links, numbers, yes/no columns and fixed lists (`ENUM`, `SET`) stay real unless their name looks personal. Hidden dates move by up to 180 days, so their order is lost.
+- **Hide personal data, keep app settings.** Also keeps short text that looks like a setting by its name, such as `event_type` or `theme_color`. Your app is more likely to work with the copy. Text can hold anything, so press `d` and read the list first.
+- **The same with real dates.** Dates such as `created_at` stay real too. Birth dates stay hidden.
 - **Choose columns myself.** A list to make single columns visible. What you don't touch stays hidden.
 
 The answer goes into `rowpull.json`. It holds no data and no password, so commit it for your team. Later exports ask nothing. If a table has a new column, rowpull asks about that one.
+
+To change an earlier answer, run `rowpull init orders:48213`. It lists every column with its decision.
 
 In a pipe or in CI, rowpull never asks. It refuses to export until every column is decided.
 
@@ -147,6 +150,8 @@ Laravel polymorphic relations and plain id columns are invisible to MySQL. Witho
 ```
 
 `ignore` marks columns that you checked and that are no relations. Use `--strict-relations` to turn the warning into an error. A separate file still works with `--relations FILE`.
+
+Some tables know a person only by a phone number, an email or a username. rowpull does not follow those, but it says that they exist. `--verbose` prints a `foreign_keys` entry that you can add to `rowpull.json` to copy them too. The value is masked the same way on both sides. If two people share the number, you get the rows of both.
 
 ## Limits
 

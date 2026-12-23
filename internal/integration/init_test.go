@@ -153,6 +153,9 @@ func (p *project) runContext(ctx context.Context, in *user, args ...string) outp
 	}
 	code := cli.RunEnv(ctx, args, env)
 	out := output{code, stdout.String(), stderr.String()}
+	for _, problem := range badStyles(out.stderr) {
+		p.t.Error(problem)
+	}
 	for _, secret := range []string{"throwaway", "asha@example.test", "Asha Example", "+1 555 0100 501"} {
 		if strings.Contains(out.stdout+out.stderr, secret) {
 			p.t.Errorf("%v shows %q:\n%s%s", args, secret, out.stdout, out.stderr)
@@ -194,11 +197,11 @@ func expect(t *testing.T, out output, code int, texts ...string) {
 	}
 }
 
-// setUp decides once and keeps real dates.
+// setUp decides once and keeps settings and real dates.
 func setUp(t *testing.T) *project {
 	t.Helper()
 	p := newProjectDir(t, source)
-	expect(t, p.run(answer(down+enter), "init", "orders:48213"), cli.ExitOK, "SAVED", "rowpull orders:48213")
+	expect(t, p.run(answer(down+down+enter), "init", "orders:48213"), cli.ExitOK, "SAVED", "rowpull orders:48213")
 	return p
 }
 
@@ -217,7 +220,7 @@ func TestInitThenDailyCommand(t *testing.T) {
 	}
 
 	out := p.run(nil, "orders:48213")
-	expect(t, out, cli.ExitOK, "using rowpull.json", "37 rows from 15 tables", "29 masked columns", "not anonymous", "depth limit 2",
+	expect(t, out, cli.ExitOK, "using rowpull.json", "37 rows from 15 tables", "27 masked columns", "not anonymous", "depth limit 2",
 		"kept columns were not searched for them", "wrote orders-48213.sql")
 	if out.stdout != "" || strings.Contains(out.stderr, "leftover check") {
 		t.Errorf("not short:\n%s%s", out.stdout, out.stderr)
@@ -310,7 +313,7 @@ func TestOneEnterExportsMasked(t *testing.T) {
 
 func TestKeepDates(t *testing.T) {
 	p := newProjectDir(t, source)
-	expect(t, p.run(answer(down+enter), "orders:48213"), cli.ExitOK, "DONE")
+	expect(t, p.run(answer(down+down+enter), "orders:48213"), cli.ExitOK, "DONE")
 	users := p.file().Policy.Tables["users"]
 	if users["created_at"].Action != mask.Keep || !users["date_of_birth"].Masks() || !users["email"].Masks() {
 		t.Errorf("users: %+v", users)
@@ -327,7 +330,7 @@ func TestKeepDates(t *testing.T) {
 func TestChooseColumns(t *testing.T) {
 	const list = "Which columns may show real values?"
 	p := newProjectDir(t, source)
-	open := step{text: question, keys: down + down + enter}
+	open := step{text: question, keys: down + down + down + enter}
 	// Back from the list, and then again. carrier is harmless, the phone needs a y.
 	in := press(open, step{text: list, keys: esc}, step{text: question, keys: enter},
 		step{text: list, keys: "carrier" + space}, step{text: "● visible  carrier", keys: esc},
@@ -383,12 +386,12 @@ func TestOpenDecisionsStillBlock(t *testing.T) {
 func TestCancelWritesNothing(t *testing.T) {
 	for name, in := range map[string]*user{
 		"Esc":          answer(esc),
-		"Cancel":       answer(down + down + down + enter),
+		"Cancel":       answer(down + down + down + down + enter),
 		"Ctrl+C":       answer("\x03"),
 		"Ctrl+D":       answer("\x04"),
 		"end of input": answer(""),
 		"nobody there": press(),
-		"in the list":  press(step{text: question, keys: down + down + enter}, step{text: "Which columns", keys: space + "\x03"}),
+		"in the list":  press(step{text: question, keys: down + down + down + enter}, step{text: "Which columns", keys: space + "\x03"}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newProjectDir(t, source)
@@ -456,7 +459,7 @@ func TestInitOnATerminal(t *testing.T) {
 	if p.has("orders-48213.sql") {
 		t.Error("init exported something")
 	}
-	expect(t, p.run(press(), "init", "orders:48213"), cli.ExitOK, "SAVED") // Nothing is left to ask.
+	expect(t, p.run(press(step{text: "Your decisions so far", keys: enter}), "init", "orders:48213"), cli.ExitOK, "SAVED", "0 decisions changed")
 	all := newProjectDir(t, source)
 	expect(t, all.run(answer(enter), "init"), cli.ExitOK, "all tables", "SAVED")
 	f := all.file()
@@ -468,7 +471,7 @@ func TestInitOnATerminal(t *testing.T) {
 // A guessed link is followed only after the answer, and no is remembered.
 func TestLinksNeedAnAnswer(t *testing.T) {
 	p := newProjectDir(t, source)
-	in := press(step{text: question, keys: down + down + enter}, step{text: "Which columns", keys: "commentable" + space}, step{text: "skip", keys: enter})
+	in := press(step{text: question, keys: down + down + down + enter}, step{text: "Which columns", keys: "commentable" + space}, step{text: "skip", keys: enter})
 	expect(t, p.run(in, "orders:48213"), cli.ExitOK, "DONE")
 	f := p.file()
 	if len(f.Relations.Ignore) != 1 || len(f.Relations.Polymorphic) != 0 {

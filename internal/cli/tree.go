@@ -100,7 +100,7 @@ func (b *branch) draw(columns, limit int) []ui.Line {
 		for {
 			name := ui.Clean(b.table.Name)
 			rows := fmt.Sprintf(" %d", b.rows)
-			line = line.Add(ui.Plain, name).Add(ui.Bold, rows)
+			line = line.Add(ui.Plain, name).Add(ui.Accent, rows)
 			used, shown = used+ui.Width(name+rows), shown+1
 			if len(b.branches) != 1 {
 				break
@@ -142,7 +142,7 @@ func (b *branch) draw(columns, limit int) []ui.Line {
 				if n > 0 {
 					line = line.Add(ui.Dim, ", ")
 				}
-				line = line.Add(ui.Plain, ui.Clean(c.table.Name)).Add(ui.Bold, fmt.Sprintf(" %d", c.rows))
+				line = line.Add(ui.Plain, ui.Clean(c.table.Name)).Add(ui.Accent, fmt.Sprintf(" %d", c.rows))
 			}
 			out, tables = append(out, line), append(tables, len(row))
 		}

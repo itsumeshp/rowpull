@@ -6,7 +6,7 @@
     database      shop
     server        127.0.0.1:33306
     calls itself  SERVER
-    data          37 rows, 36 columns hidden
+    data          37 rows, 35 columns hidden
 
     Check the name. A tunnel can make a remote server look local, and rowpull
     cannot see that.

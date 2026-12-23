@@ -71,7 +71,7 @@ func (u *UI) Choose(ctx context.Context, l List) ([]Item, error) {
 				it := items[i]
 				if it.Group != group {
 					group = it.Group
-					body = append(body, S(Bold, "  "+group))
+					body = append(body, S(Plain, "  "+group))
 				}
 				mark, style, state := "○ ", Plain, it.state(l)
 				if it.On {
@@ -84,7 +84,7 @@ func (u *UI) Choose(ctx context.Context, l List) ([]Item, error) {
 				line := Line{{Accent, pointer}, {style, mark + Pad(state, stateWidth) + "  "}}
 				nameStyle := Plain
 				if n == at {
-					nameStyle = Bold
+					nameStyle = Accent
 				}
 				cells := min(nameWidth, max(12, columns/3))
 				body = append(body, append(line, Span{nameStyle, Pad(Cut(it.Name, cells), cells) + "  "}, Span{Dim, it.About}))
@@ -110,13 +110,13 @@ func (u *UI) Choose(ctx context.Context, l List) ([]Item, error) {
 				it := items[shown[at]]
 				about, style := it.Why, Plain
 				if confirming {
-					about, style = it.Confirm+" Press y to confirm, any other key to leave it "+l.Off+".", Bold
+					about, style = it.Confirm+" Press y to confirm, any other key to leave it "+l.Off+".", Accent
 				}
 				for _, text := range Wrap(about, columns-6)[:min(2, len(Wrap(about, columns-6)))] {
 					view = append(view, S(style, "  "+text))
 				}
 			}
-			title := Line{{Bold, "  " + l.Title}}
+			title := Line{{Plain, "  " + l.Title}}
 			if search != "" {
 				title = title.Add(Accent, "   search: "+search)
 			}

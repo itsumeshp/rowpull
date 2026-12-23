@@ -1,0 +1,9 @@
+
+  ROWPULL   shop → fairs 1
+
+  STOPPED   There is no such row in fairs.
+
+  These ids exist, the highest first:
+    24, 22
+
+  Next:  rowpull fairs:24

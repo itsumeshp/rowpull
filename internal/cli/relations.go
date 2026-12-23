@@ -140,6 +140,7 @@ func warnUndeclared(ctx context.Context, snap *source.Snapshot, sc *schema.Schem
 	if err != nil {
 		return err
 	}
+	warnShared(shared(sc, rel, res, found), v)
 	open := undeclared(found, res)
 	if len(open) == 0 {
 		return nil

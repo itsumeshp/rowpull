@@ -16,12 +16,12 @@
     users.name   →  Tezeve Berizilo
     users.email  →  ucwtcwmdumeyopu63@example.test
     users.phone  →  +9996592643858
-    + 33 more columns
+    + 32 more columns
 
   ❯ Choose columns myself
-  ❯ Hide everything unclear (recommended)
+  ❯ Hide everything unclear (safest)
 
-  ✓ DONE   orders-48213.sql   37 rows, 36 columns hidden
+  ✓ DONE   orders-48213.sql   37 rows, 35 columns hidden
 
     Hidden is not anonymous. Visible columns are real and can still identify people.
     Your choices are saved in rowpull.json. The next export asks nothing.
@@ -29,3 +29,5 @@
 
   Next: load it into your local database
         rowpull orders:48213 --load
+  Change what is hidden:
+        rowpull init orders:48213
