@@ -558,7 +558,7 @@ func (p *proposal) choose(ctx context.Context, cfg settings, env Env) (*policy.P
 		items = append(items, t.item(t.why()))
 	}
 	for _, f := range p.links {
-		items = append(items, ui.Item{Group: "Links that MySQL does not know, no values (tick = follow)", Name: f.String(), On: true,
+		items = append(items, ui.Item{Group: "Links that MySQL does not know (tick = follow)", Name: f.String(), On: true,
 			Why: fmt.Sprintf("%d of %d sampled values exist there. Without the link, the rows behind it are missing.", f.Found, f.Checked)})
 	}
 	if len(items) == 0 {

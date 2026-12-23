@@ -364,7 +364,7 @@ func TestChooseColumns(t *testing.T) {
 	// Back from the list, and then again. The phone needs a y.
 	in := press(openList, step{text: list, keys: esc}, step{text: question, keys: enter},
 		step{text: list, keys: "carrier" + space}, step{text: "[ ] carrier", keys: esc},
-		step{text: "[ ] All app data", keys: "phone" + space}, step{text: "Copy its real values?", keys: "n"},
+		step{text: "[ ] App data", keys: "phone" + space}, step{text: "Copy its real values?", keys: "n"},
 		step{text: "[ ] phone", keys: enter}, step{text: isRight, keys: enter})
 	expect(t, p.run(in, "orders:48213"), cli.ExitOK, "DONE")
 	tables := p.file().Policy.Tables
@@ -597,7 +597,8 @@ func TestLeftoversOnTheNewPath(t *testing.T) {
 	mustExec(t, db, "INSERT INTO members VALUES (1, 'asha@example.test', 'wrote from asha@example.test')")
 	start := func() *project {
 		p := newProjectDir(t, database)
-		keep := press(step{text: question, keys: down + enter}, step{text: "[x] memo", keys: enter}, step{text: isRight, keys: enter})
+		keep := press(step{text: question, keys: down + enter}, step{text: "[ ] memo", keys: "memo" + space}, step{text: "Copy its real values?", keys: "y"}, step{text: "[x] memo", keys: enter},
+			step{text: isRight, keys: enter})
 		expect(t, p.run(keep, "init", "members:1"), cli.ExitOK, "SAVED")
 		expect(t, p.run(nil, "members:1"), cli.ExitFailure, "members.memo (keep): 1 row(s) with an original of members.email")
 		if p.has("members-1.sql") {

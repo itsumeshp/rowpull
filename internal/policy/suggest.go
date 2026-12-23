@@ -290,7 +290,7 @@ var topics = []struct {
 	{"identifier", "ssn, social security, passport, national id, aadhaar, aadhar, pan, tax id, tin, vat id, vat number, gstin, " +
 		"iban, bic, swift, account no, account number, bank account, routing number, card, card number, license, licence, " +
 		"username, user name, login, handle, external id"},
-	{"person", "first name, last name, middle name, full name, given name, family name, maiden name, surname, firstname, " +
+	{"person", "first name, last name, middle name, mid name, full name, given name, family name, maiden name, surname, firstname, " +
 		"lastname, fullname, nickname, contact name, customer name, client name, recipient, recipient name, billing name, " +
 		"shipping name, cardholder, holder name, contact person, father name, mother name, spouse name, guardian name"},
 	{"address", "address, addr, street, line1, line2, line 1, line 2, address1, address2"},

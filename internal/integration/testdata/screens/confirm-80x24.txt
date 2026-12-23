@@ -1,7 +1,7 @@
   Tick what may be copied with its real value. No tick = hid…   search: last_ip
 
-  Personal, hidden for safety
-  ❯ [ ] last_ip        varchar in users
+    [ ] Personal, hidden for safety  0 of 1 ticked
+  ❯   [ ] last_ip        varchar in users
 
 
 
@@ -21,4 +21,4 @@
   last_ip looks personal. Copy its real values? Press y to confirm, any
   other key to leave it unticked.
 
-  1 of 1 · ↑↓ move · Space tick · type to search · Enter finish · Esc back
+  2 of 2 · ↑↓ Tab · Space tick · type to search · Enter finish · Esc back

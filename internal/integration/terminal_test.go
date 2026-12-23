@@ -522,7 +522,7 @@ func TestTerminalResize(t *testing.T) {
 	if screen := change(40, 12, "Esc back"); !strings.Contains(screen, "❯") {
 		t.Errorf("the selected line is gone:\n%s", screen)
 	}
-	change(100, 30, "All app data")
+	change(100, 30, "App data")
 	r.press(enter)
 	r.waitFor(isRight)
 	for _, size := range [][2]int{{44, 14}, {80, 24}} {

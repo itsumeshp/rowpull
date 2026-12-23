@@ -15,8 +15,6 @@ import (
 // errBack says that somebody left the list to get back to the question before it.
 var errBack = errors.New("back to the question")
 
-const allAppData = "All app data"
-
 // careTitles are the groups of the list, in its order.
 var careTitles = map[policy.Care]string{
 	policy.AppData:        "App data",
@@ -55,6 +53,7 @@ func (t tick) why() string {
 
 func (t tick) item(why string) ui.Item {
 	it := ui.Item{Group: careTitles[t.care], Name: t.q.Column, About: typeOf(t.q) + " in " + tablesOf(t.q, false), Why: why, On: t.on}
+	it.Search = tablesOf(t.q, true)
 	if len(t.q.Refs) > 3 { // The row does not name them all.
 		it.Why += " In " + tablesOf(t.q, true) + "."
 	}
@@ -99,8 +98,9 @@ func addPart(parts []part, title string, refs []schema.ColumnRef) []part {
 // saved before somebody has seen that. changes gets the items with their new ticks. If
 // it returns nothing, there is nothing to confirm.
 func chooseTicks(ctx context.Context, env Env, title string, items []ui.Item, changes func([]ui.Item) []part) ([]ui.Item, error) {
-	list := ui.List{Title: title, Items: items, All: ui.All{Group: careTitles[policy.AppData], Name: allAppData,
-		Why: "Ticks or unticks all rows below \"App data\" at once, and no others."}}
+	list := ui.List{Title: title, Items: items, Why: map[string]string{
+		careTitles[policy.LikelyPersonal]: "Personal data is ticked one by one, so that none is copied by accident. Space here only unticks all.",
+	}}
 	for {
 		after, err := env.UI.Choose(ctx, list)
 		if errors.Is(err, ui.ErrCancelled) {

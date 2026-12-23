@@ -117,6 +117,32 @@ func TestCareFor(t *testing.T) {
 			t.Errorf("%s: %d, want %d", tt.ref, got, tt.want)
 		}
 	}
+	// Text about a person, also when only the table says so.
+	contact := column("mobile_number", "varchar", 20)
+	for _, tt := range []struct {
+		table, column, kind string
+		want                Care
+	}{
+		{"users", "employee_id", "varchar", LikelyPersonal},
+		{"users", "designation", "varchar", LikelyPersonal},
+		{"users", "mid_name", "varchar", LikelyPersonal},
+		{"users", "status", "varchar", AppData},
+		{"users", "created_at", "datetime", CheckFirst},
+		{"user_personal_data", "area", "varchar", LikelyPersonal},
+		{"user_personal_data", "state", "varchar", LikelyPersonal},
+		{"stores", "area", "varchar", CheckFirst},
+	} {
+		ref := only(tt.table, column(tt.column, tt.kind, 50))
+		if tt.table != "users" {
+			ref.Table.Columns = append(ref.Table.Columns, contact)
+		}
+		if got := CareFor([]schema.ColumnRef{ref}, false); got != tt.want {
+			t.Errorf("%s: %d, want %d", ref, got, tt.want)
+		}
+	}
+	if ref := only("personal_information", column("input_name", "varchar", 50)); CareFor([]schema.ColumnRef{ref}, false) != CheckFirst {
+		t.Error("without contact data, the name of a table says too little")
+	}
 	mixed := []schema.ColumnRef{only("products", column("name", "varchar", 100)), only("users", column("name", "varchar", 100))}
 	if CareFor(mixed, false) != LikelyPersonal {
 		t.Error("one personal column makes the whole row personal")
