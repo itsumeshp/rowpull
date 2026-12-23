@@ -176,6 +176,7 @@ Some tables know a person only by a phone number, an email or a username. rowpul
 - **Masked is not anonymous.** Kept columns, ids and links between rows can still identify people.
 - **`keep` means copied as it is.** An email typed inside a kept text column is exported, unless the same email is masked in another column of the slice.
 - **Suggestions are only a start.** They come from English column names. Review every line.
+- **Deleted records are copied too.** If `deleted_at` is set, rowpull warns you, because an app with soft deletes does not show the record.
 - **Relation warnings are guesses.** They come from column names, so some relations are missed. No warning does not prove that a slice is complete.
 - **MySQL 8 only.** MySQL 5.7 and MariaDB are untested and probably fail.
 - **Memory.** The whole slice is held in memory.
