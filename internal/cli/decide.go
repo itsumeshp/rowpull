@@ -324,7 +324,7 @@ func decide(ctx context.Context, cfg settings, env Env) (p *proposal, asked bool
 		} else if len(problems) > 0 {
 			return nil, false, fmt.Errorf("these choices do not fit together, nothing was saved:\n  %s", strings.Join(problems, "\n  "))
 		}
-		return p, true, p.store(ctx, cfg, pol, rel)
+		return p, true, p.store(ctx, cfg, env, pol, rel)
 	}
 }
 
@@ -342,13 +342,13 @@ func isTime(q policy.Question) bool {
 
 // store saves the answers after it has checked the links against the source. A
 // link that does not fit would make the file unusable.
-func (p *proposal) store(ctx context.Context, cfg settings, pol *policy.Policy, rel relations.Config) error {
+func (p *proposal) store(ctx context.Context, cfg settings, env Env, pol *policy.Policy, rel relations.Config) error {
 	oldPolicy, oldRelations := cfg.project.Policy, cfg.project.Relations
 	cfg.project.Policy, cfg.project.Relations = pol, rel
 	snap, _, _, err := connect(ctx, cfg)
 	if err == nil {
 		_ = snap.Close() // Read-only, nothing can be lost.
-		err = cfg.project.save()
+		err = cfg.saveProject(env)
 	}
 	if err != nil {
 		cfg.project.Policy, cfg.project.Relations = oldPolicy, oldRelations
@@ -558,7 +558,7 @@ func (p *proposal) choose(ctx context.Context, cfg settings, env Env) (*policy.P
 		items = append(items, t.item(t.why()))
 	}
 	for _, f := range p.links {
-		items = append(items, ui.Item{Group: "Links that MySQL does not know, no values (tick = follow)", Name: f.String(), On: true,
+		items = append(items, ui.Item{Group: "Links that MySQL does not know (tick = follow)", Name: f.String(), On: true,
 			Why: fmt.Sprintf("%d of %d sampled values exist there. Without the link, the rows behind it are missing.", f.Found, f.Checked)})
 	}
 	if len(items) == 0 {
@@ -687,7 +687,7 @@ func settleLeftovers(ctx context.Context, cfg settings, env Env, sc *schema.Sche
 		}
 		cfg.project.Policy = allowed
 	}
-	if err := cfg.project.save(); err != nil {
+	if err := cfg.saveProject(env); err != nil {
 		cfg.project.Policy = pol
 		return err
 	}

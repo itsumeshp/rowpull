@@ -1,0 +1,13 @@
+
+  ROWPULL   shop → members 7311
+
+  ✓ DONE   members-7311.sql   1 row, 1 column hidden
+
+    No database name in rowpull.json yet. To add it: rowpull init members:7311
+    Hidden is not anonymous. Visible columns are real and can still identify people.
+    Keep it out of git. Add this line to .gitignore: /members-*.sql
+
+  Next: load it into your local database
+        rowpull members:7311 --load
+  Change what is hidden:
+        rowpull init members:7311

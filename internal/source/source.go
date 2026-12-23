@@ -119,6 +119,16 @@ func (s *Snapshot) Identity(ctx context.Context) (Identity, error) {
 	return id, nil
 }
 
+// Database returns the name that the server gives the connected database, and whether
+// it ignores the case of such names.
+func (s *Snapshot) Database(ctx context.Context) (name string, foldCase bool, err error) {
+	var lower int
+	if err := s.conn.QueryRowContext(ctx, "SELECT DATABASE(), @@lower_case_table_names").Scan(&name, &lower); err != nil {
+		return "", false, s.clean(err)
+	}
+	return name, lower != 0, nil
+}
+
 // ReadIdentity reads the identity behind a connection.
 func ReadIdentity(ctx context.Context, conn *sql.Conn) (Identity, error) {
 	var id Identity

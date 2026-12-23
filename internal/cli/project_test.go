@@ -48,6 +48,18 @@ func TestQuoteArg(t *testing.T) {
 	}
 }
 
+func TestListed(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		foldCase bool
+		want     bool
+	}{{"Shop", false, true}, {"shop", false, false}, {"shop", true, true}, {"shop_2", true, false}, {"", true, false}} {
+		if got := listed([]string{"Shop", "other"}, tt.name, tt.foldCase); got != tt.want {
+			t.Errorf("%q, ignoring case %t: %t", tt.name, tt.foldCase, got)
+		}
+	}
+}
+
 func TestLookup(t *testing.T) {
 	id := func(kind schema.Kind) schema.Column { return schema.Column{Name: "id", Kind: kind} }
 	one := &schema.Table{Name: "orders", Columns: []schema.Column{id(schema.KindInt)}, Key: []int{0}}

@@ -28,8 +28,8 @@ const helpMain = `rowpull copies one row, and everything it needs, out of MySQL.
 First tell it where the data is:
   export ROWPULL_DSN='user:password@tcp(host:3306)/database'
 
-The first time it asks one question. Enter hides everything personal or unclear.
-The answer is saved in rowpull.json.
+The first time it asks if this is the right database, and what to hide. Enter hides
+everything personal or unclear. The answers are saved in rowpull.json.
 
 Examples:
   rowpull orders                           pick one of the highest ids
@@ -97,6 +97,9 @@ Flags of an export:
   --yes                With --load, do not ask. Needed without a terminal.
   --allow-same-server  With --load, allow another database on the MySQL server of the
                        source. Only for a source on this machine. --yes does not imply it.
+  --allow-other-database
+                       Use a database that rowpull.json does not list, this once. It also
+                       works with init, policy and relations. --yes does not imply it.
   --verbose            Print the details of each check, and small notes
 
 On a terminal rowpull asks with menus and uses colour. NO_COLOR turns colour off, and
@@ -112,6 +115,7 @@ parents, up to the root of the git repository.
 
   {
     "version": 1,
+    "databases": ["shop", "shop_staging"],
     "source_env": "ROWPULL_DSN",
     "local_env": "ROWPULL_LOCAL_DSN",
     "relations": {},
@@ -130,6 +134,14 @@ parents, up to the root of the git repository.
   }
 Only "version" and "tables" are needed. source_env and local_env are NAMES of
 environment variables. "relations" is explained in 'rowpull help relations'.
+
+"databases" lists the NAMES of the source databases that the decisions are for. rowpull
+adds the name when it creates the file. If the connected database is not in the list, it
+asks before it reads a row, and without a terminal it stops. --allow-other-database uses
+the database once. The server is not compared, so two databases with the same name look
+alike. A file without "databases" works without this check. rowpull adds the name when it
+saves new decisions on a terminal, and 'rowpull init' always adds it.
+With several projects, give each its own variable: "source_env": "SHOP_DSN".
 
 A separate file with only "version", "columns" and "tables" works with --policy. It
 replaces the whole policy of rowpull.json. The two are never mixed. The relations

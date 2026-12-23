@@ -263,6 +263,11 @@ func (p *project) terminal(columns, rows int, args ...string) *terminal {
 		_ = slave.Close()
 		_ = master.Close()
 	})
+	if p.asksDatabase(args) && env["ROWPULL_DSN"] != "" {
+		term.waitFor(useDatabase)
+		time.Sleep(50 * time.Millisecond)
+		term.press(map[bool]string{true: "\n", false: enter}[env["TERM"] == "dumb"])
+	}
 	return term
 }
 
@@ -345,6 +350,7 @@ func (p *project) snapshot(name, screen string) {
 	p.t.Helper()
 	screen = regexp.MustCompile(`rowpull_test_\d+_\w+`).ReplaceAllString(screen, "shop")
 	screen = regexp.MustCompile(`(calls itself  ).*`).ReplaceAllString(screen, "${1}SERVER")
+	screen = strings.ReplaceAll(screen, p.dir, "/home/me/shop")
 	path := filepath.Join("testdata", "screens", name+".txt")
 	if *update {
 		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(screen), 0o644)); err != nil {
@@ -406,6 +412,48 @@ func TestTerminalScreens(t *testing.T) {
 			shot("no-source", p.terminal(size.columns, size.rows, "orders:48213").end(1+1, "Next:"))
 		})
 	}
+}
+
+func TestTerminalDatabase(t *testing.T) {
+	for _, size := range []struct{ columns, rows int }{{80, 24}, {120, 40}} {
+		t.Run(fmt.Sprintf("%dx%d", size.columns, size.rows), func(t *testing.T) {
+			shot := func(p *project, name, screen string) {
+				t.Helper()
+				p.snapshot(fmt.Sprintf("%s-%dx%d", name, size.columns, size.rows), screen)
+			}
+			p, other := twoProjects(t)
+			p.put(strings.Replace(p.text(), p.file().Databases[0], "club", 1)) // So that the screens name two.
+			r := p.terminal(size.columns, size.rows, membersSeed)
+			shot(p, "other-database", r.waitFor("Esc cancel"))
+			r.press(enter)
+			shot(p, "other-database-cancel", r.end(1, "Cancelled."))
+			r = p.terminal(size.columns, size.rows, membersSeed)
+			r.waitFor("Esc cancel")
+			r.press(down + down + enter)
+			shot(p, "other-database-always", r.end(0, "rowpull init"))
+			p.wantDatabases("club", other)
+
+			p = newProjectDir(t, other)
+			p.asks = true
+			r = p.terminal(size.columns, size.rows, membersSeed)
+			shot(p, "new-file", r.waitFor("Esc cancel"))
+			r.press(down + enter)
+			shot(p, "new-file-cancel", r.end(1, "Cancelled."))
+			p.put(oldFile)
+			shot(p, "old-file", p.terminal(size.columns, size.rows, membersSeed).end(0, "rowpull init "+membersSeed))
+		})
+	}
+	p, _ := twoProjects(t)
+	r := p.terminal(80, 24, membersSeed)
+	r.waitFor("Esc cancel")
+	r.resize(44, 20)
+	r.setSize(44, 20)
+	time.Sleep(400 * time.Millisecond)
+	if screen := r.waitFor("❯ Cancel"); strings.Count(screen, whatToDo) != 1 || !strings.Contains(screen, "Always allow it") {
+		t.Errorf("not all answers are visible:\n%s", screen)
+	}
+	r.press(esc)
+	r.end(1, "Cancelled.")
 }
 
 func TestTerminalLeftover(t *testing.T) {
@@ -474,7 +522,7 @@ func TestTerminalResize(t *testing.T) {
 	if screen := change(40, 12, "Esc back"); !strings.Contains(screen, "❯") {
 		t.Errorf("the selected line is gone:\n%s", screen)
 	}
-	change(100, 30, "All app data")
+	change(100, 30, "App data")
 	r.press(enter)
 	r.waitFor(isRight)
 	for _, size := range [][2]int{{44, 14}, {80, 24}} {

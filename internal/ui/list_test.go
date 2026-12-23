@@ -8,11 +8,11 @@ import (
 )
 
 func testList() List {
-	return List{Title: "Tick", All: All{Group: "App", Name: "All app data", Why: "All of them."}, Items: []Item{
+	return List{Title: "Tick", Why: map[string]string{"Personal": "One by one."}, Items: []Item{
 		{Group: "App", Name: "color", About: "varchar in themes", On: true},
 		{Group: "App", Name: "status", About: "varchar in orders", On: true},
-		{Group: "App", Name: "odd", About: "varchar in orders", Confirm: "odd looks personal."}, // Must not happen, and must not matter.
-		{Group: "Check", Name: "title", About: "varchar in posts", On: true},
+		{Group: "App", Name: "odd", About: "varchar in orders", Confirm: "odd looks personal."}, // Must not happen, and is never ticked with the others.
+		{Group: "Check", Name: "title", About: "varchar in posts and 3 more", Search: "posts, pages, news", On: true},
 		{Group: "Personal", Name: "email", About: "varchar in users", Confirm: "email looks personal."},
 	}}
 }
@@ -33,17 +33,21 @@ func TestListTicks(t *testing.T) {
 		keys, want string
 		shows      []string
 	}{
-		"nothing":                      {"\r", "color status title", []string{"[x] All app data", "2 of 2 ticked"}},
-		"all off":                      {" \r", "title", []string{"[ ] All app data", "0 of 2 ticked"}},
-		"all off and on":               {"  \r", "color status title", nil},
-		"one off":                      {down + " \r", "status title", []string{"[-] All app data", "1 of 2 ticked"}},
-		"partial ticks all":            {down + " \x1b[A \r", "color status title", []string{"[-] All app data"}},
-		"one by one":                   {down + " " + down + " \r", "title", []string{"[-] All app data", "[ ] All app data"}},
-		"a search finds single rows":   {"a \x7f\r", "status title", []string{"search: a"}},
-		"a search for the row for all": {"all \r", "title", []string{"[ ] All app data"}},
-		"a search with one hit":        {"title \r", "color status", nil},
-		"no":                           {"email n\r", "color status title", []string{"email looks personal. Press y"}},
-		"yes":                          {"email y\r", "color status title email", []string{"[x] email"}},
+		"nothing":                       {"\r", "color status title", []string{"[-] App", "2 of 3 ticked", "[x] Check", "[ ] Personal", "0 of 1 ticked"}},
+		"group off":                     {" \r", "title", []string{"[ ] App", "0 of 3 ticked"}},
+		"group off and on":              {"  \r", "color status title", nil},
+		"one off":                       {down + " \r", "status title", []string{"1 of 3 ticked"}},
+		"partial ticks all":             {down + " \x1b[A \r", "color status title", nil},
+		"next group":                    {"\t \r", "color status", []string{"[ ] Check"}},
+		"round and back":                {"\t\t\t\x1b[Z\t \r", "color status", nil},
+		"previous group":                {"\t\t\x1b[Z \r", "color status", nil},
+		"personal stays":                {"\t\t \r", "color status title", []string{"One by one."}},
+		"personal off":                  {"email y\x1b[A \r", "color status title", []string{"[x] email", "1 of 1 ticked"}},
+		"a search finds single items":   {"color \r", "status title", []string{"search: color"}},
+		"a heading takes what is shown": {"themes\x1b[A \r", "status title", []string{"1 of 1 ticked"}},
+		"a search in hidden tables":     {"pages \r", "color status", nil},
+		"no":                            {"email n\r", "color status title", []string{"email looks personal. Press y"}},
+		"yes":                           {"email y\r", "color status title email", []string{"[x] email"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out buffer
@@ -60,38 +64,27 @@ func TestListTicks(t *testing.T) {
 	}
 }
 
-func TestListWithoutItsGroup(t *testing.T) {
-	l := testList()
-	l.Items = l.Items[3:]
-	for _, dumb := range []bool{true, false} {
-		var out buffer
-		got, err := New(Config{In: strings.NewReader("\r\n"), Out: &out, Dumb: dumb}).Choose(context.Background(), l)
-		if err != nil || ticks(got) != "title" || strings.Contains(out.String(), "All app data") {
-			t.Errorf("%q %v:\n%s", ticks(got), err, out.String())
-		}
-	}
-}
-
 func TestListWithNumbers(t *testing.T) {
 	for keys, want := range map[string]string{
-		"\n":                  "color status title",
-		"0\n\n":               "title",
-		"1\n0\n\n":            "color status title",
-		"0 1 9 -1 x\n\n":      "color title",
-		"5\nn\n\n":            "color status title",
-		"5\ny\n0\n\n":         "title email",
-		"4 5\ny\n0\n4\n4\n\n": "email",
+		"\n":               "color status title",
+		"a\n\n":            "title",
+		"1\na\n\n":         "color status title",
+		"b 1 9 0 -1 x\n\n": "status",
+		"c\n\n":            "color status title",
+		"5\nn\n\n":         "color status title",
+		"5\ny\na\n\n":      "title email",
+		"5\ny\nc\n\n":      "color status title",
 	} {
 		var out buffer
 		got, err := New(Config{In: strings.NewReader(keys), Out: &out, Dumb: true}).Choose(context.Background(), testList())
 		if err != nil || ticks(got) != want {
 			t.Errorf("%q: ticked %q, want %q (%v)", keys, ticks(got), want, err)
 		}
-		if !strings.Contains(out.String(), "    0) [x] All app data  2 of 2 ticked\n  App\n    1) [x] color  varchar in themes\n") || strings.Contains(out.String(), "\x1b") {
+		if !strings.Contains(out.String(), "    a) [-] App  2 of 3 ticked\n    1)   [x] color  varchar in themes\n") || strings.Contains(out.String(), "\x1b") {
 			t.Errorf("unexpected list:\n%s", out.String())
 		}
 	}
-	if _, err := New(Config{In: strings.NewReader("0\nq\n"), Out: &buffer{}, Dumb: true}).Choose(context.Background(), testList()); !errors.Is(err, ErrCancelled) {
+	if _, err := New(Config{In: strings.NewReader("a\nq\n"), Out: &buffer{}, Dumb: true}).Choose(context.Background(), testList()); !errors.Is(err, ErrCancelled) {
 		t.Errorf("q: %v", err)
 	}
 }

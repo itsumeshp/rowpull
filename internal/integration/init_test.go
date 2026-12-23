@@ -36,6 +36,9 @@ const (
 // question is the text of the one question before an export.
 const question = "How do you want to continue?"
 
+// useDatabase starts the question before rowpull.json is created.
+const useDatabase = "Use database \""
+
 // isRight is the question after the list, before anything is saved.
 const isRight = "Is this right?"
 
@@ -117,6 +120,7 @@ type project struct {
 	env      map[string]string
 	piped    bool // Stdout is not a screen.
 	dumb     bool // The terminal cannot move the cursor.
+	asks     bool // The test itself answers which database a new file is for.
 }
 
 // newProjectDir makes an empty git repository. Without git, a folder with the
@@ -154,6 +158,13 @@ func (p *project) runContext(ctx context.Context, in *user, args ...string) outp
 		return ""
 	}}
 	if in != nil {
+		if p.asksDatabase(args) {
+			first := step{text: useDatabase, keys: enter}
+			if p.dumb {
+				first = step{text: "Type a number", keys: "\n"}
+			}
+			in.steps = append([]step{first}, in.steps...)
+		}
 		in.out = &stderr
 		defer stderr.closed.Store(true)
 		env.UI = ui.New(ui.Config{In: in, Out: &stderr, Unicode: true, Dumb: p.dumb})
@@ -169,6 +180,19 @@ func (p *project) runContext(ctx context.Context, in *user, args ...string) outp
 		}
 	}
 	return out
+}
+
+// asksDatabase reports whether a command will create rowpull.json, and the test is not
+// about the question that comes first then.
+func (p *project) asksDatabase(args []string) bool {
+	p.t.Helper()
+	_, found, err := config.Find(p.dir)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return !p.asks && !found && !slices.ContainsFunc(args, func(a string) bool {
+		return slices.Contains([]string{"policy", "relations", "--policy", "--unsafe-no-mask", "--dry-run"}, a)
+	})
 }
 
 func (p *project) file() *config.File {
@@ -340,7 +364,7 @@ func TestChooseColumns(t *testing.T) {
 	// Back from the list, and then again. The phone needs a y.
 	in := press(openList, step{text: list, keys: esc}, step{text: question, keys: enter},
 		step{text: list, keys: "carrier" + space}, step{text: "[ ] carrier", keys: esc},
-		step{text: "[ ] All app data", keys: "phone" + space}, step{text: "Copy its real values?", keys: "n"},
+		step{text: "[ ] App data", keys: "phone" + space}, step{text: "Copy its real values?", keys: "n"},
 		step{text: "[ ] phone", keys: enter}, step{text: isRight, keys: enter})
 	expect(t, p.run(in, "orders:48213"), cli.ExitOK, "DONE")
 	tables := p.file().Policy.Tables
@@ -573,7 +597,8 @@ func TestLeftoversOnTheNewPath(t *testing.T) {
 	mustExec(t, db, "INSERT INTO members VALUES (1, 'asha@example.test', 'wrote from asha@example.test')")
 	start := func() *project {
 		p := newProjectDir(t, database)
-		keep := press(step{text: question, keys: down + enter}, step{text: "[x] memo", keys: enter}, step{text: isRight, keys: enter})
+		keep := press(step{text: question, keys: down + enter}, step{text: "[ ] memo", keys: "memo" + space}, step{text: "Copy its real values?", keys: "y"}, step{text: "[x] memo", keys: enter},
+			step{text: isRight, keys: enter})
 		expect(t, p.run(keep, "init", "members:1"), cli.ExitOK, "SAVED")
 		expect(t, p.run(nil, "members:1"), cli.ExitFailure, "members.memo (keep): 1 row(s) with an original of members.email")
 		if p.has("members-1.sql") {

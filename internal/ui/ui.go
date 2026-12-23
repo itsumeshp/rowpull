@@ -183,12 +183,13 @@ const (
 	keyHome, keyEnd      key = "home", "end"
 	keyEnter, keyEsc     key = "enter", "esc"
 	keySpace, keyErase   key = "space", "erase"
+	keyTab, keyBackTab   key = "tab", "backtab"
 	keyResize, keyOther  key = "resize", "other"
 )
 
 var sequences = map[string]key{
 	"[A": keyUp, "[B": keyDown, "OA": keyUp, "OB": keyDown, "[5~": keyPageUp, "[6~": keyPageDn,
-	"[H": keyHome, "[F": keyEnd, "OH": keyHome, "OF": keyEnd, "[1~": keyHome, "[4~": keyEnd,
+	"[H": keyHome, "[F": keyEnd, "OH": keyHome, "OF": keyEnd, "[1~": keyHome, "[4~": keyEnd, "[Z": keyBackTab,
 }
 
 // escapeWait tells the Esc key from the start of an arrow key.
@@ -229,6 +230,9 @@ func (u *UI) next(ctx context.Context, columns, rows int) (key, error) {
 	case first == ' ':
 		take(1)
 		return keySpace, nil
+	case first == '\t':
+		take(1)
+		return keyTab, nil
 	case first == 0x7f || first == 0x08:
 		take(1)
 		return keyErase, nil

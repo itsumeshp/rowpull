@@ -1,24 +1,24 @@
   Your decisions so far. Tick = real value, no tick = hidden.
 
-  ❯ [x] All app data        8 of 8 ticked
-  App data
-    [x] event_type          varchar in fairs
-    [x] index_no            int in fair_fields
-    [x] is_mobile_verified  tinyint in fairs
-    [x] option_name         varchar in fair_fields
-    [x] order_by            int in fair_fields
-    [x] required            varchar in fair_fields
-    [x] status              enum in fairs
-    [x] theme_color         varchar in fairs
-  Check these
-    [ ] created_at          datetime in users
-    [ ] event_url           varchar in fairs
-    [ ] starts_at           datetime in fairs
-    [ ] title               varchar in fairs
-  Personal, hidden for safety
-    [ ] mobile_number       varchar in users
+  ❯ [x] App data              8 of 8 ticked
+      [x] event_type          varchar in fairs
+      [x] index_no            int in fair_fields
+      [x] is_mobile_verified  tinyint in fairs
+      [x] option_name         varchar in fair_fields
+      [x] order_by            int in fair_fields
+      [x] required            varchar in fair_fields
+      [x] status              enum in fairs
+      [x] theme_color         varchar in fairs
+    [ ] Check these           0 of 4 ticked
+      [ ] created_at          datetime in users
+      [ ] event_url           varchar in fairs
+      [ ] starts_at           datetime in fairs
+      [ ] title               varchar in fairs
+    [ ] Personal, hidden for safety  0 of 2 ticked
+      [ ] mobile_number       varchar in users
+      [ ] name                varchar in users
 
-  Ticks or unticks all rows below "App data" at once, and no others.
+  Space ticks or unticks all rows below this heading.
 
 
-  1 of 15 · ↑↓ move · Space tick · type to search · Enter finish · Esc back
+  1 of 17 · ↑↓ Tab · Space tick · type to search · Enter finish · Esc back

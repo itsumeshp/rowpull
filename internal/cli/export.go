@@ -32,16 +32,14 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 	stdout := io.Writer(cleaner{env.Stdout}) // For the tables of a dry run. SQL is written elsewhere.
 	detail := cfg.verbose || cfg.dryRun
 	v := newView(env, detail)
-	if cfg.project == nil && cfg.policy == "" && !cfg.unsafe && !cfg.dryRun {
-		cfg.project = newProject(env.Dir) // Only with a terminal, see complete.
-	}
 	if !cfg.started {
 		cfg.started = true
-		if env.UI != nil && !cfg.picked {
-			env.UI.Print(header(cfg)...)
-		}
+		cfg.showHeader(env)
 		if cfg.project != nil && cfg.project.disk != nil {
 			sayProject(cfg, v)
+			if cfg.project.database != "" { // Only with a terminal.
+				v.aside("No database name in " + cfg.project.name + " yet. To add it: " + settings{seed: cfg.seed}.initCommand())
+			}
 		}
 	}
 	if cfg.out != "" {
@@ -141,6 +139,10 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 		return runExport(ctx, cfg, env)
 	}
 
+	if column := deletedBy(table, key, res, decisions); column != "" {
+		text := "This record is marked as deleted: " + column + " is set. Your app may not show it."
+		v.warn("warning: "+text, text)
+	}
 	for _, w := range res.Warnings {
 		short, minor := shortWarning(w)
 		if minor && env.UI != nil {
@@ -256,6 +258,32 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 		return loadLocal(ctx, cfg, env, target, res, sc.Relations, related)
 	}
 	return nil
+}
+
+// deletedBy returns the column that marks the record as deleted, or "". Laravel and
+// other frameworks keep such rows and hide them from the app. If a mask empties the
+// column, the copy is not deleted.
+func deletedBy(table *schema.Table, key []schema.Value, res *slice.Result, decisions mask.Decisions) string {
+	at := slices.IndexFunc(table.Columns, func(c schema.Column) bool {
+		return c.Kind == schema.KindTemporal && slices.Equal(schema.Words(c.Name), []string{"deleted", "at"})
+	})
+	ref := schema.ColumnRef{Table: table, Col: at}
+	if at < 0 || decisions[ref].Action == mask.Null {
+		return ""
+	}
+	for _, t := range res.Tables {
+		if t.Table != table {
+			continue
+		}
+		for _, row := range t.Rows {
+			// Links can bring other rows of the same table, and those do not count.
+			same := len(t.Rows) == 1 || slices.EqualFunc(table.Key, key, func(col int, v schema.Value) bool { return row[col].Data == v.Data })
+			if same && row[at].Valid {
+				return ref.String()
+			}
+		}
+	}
+	return ""
 }
 
 func count(n int, what string) string {

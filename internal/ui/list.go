@@ -14,94 +14,97 @@ type Item struct {
 	Name  string
 	About string // Type and place.
 	Why   string // Shown while the item is selected.
-	On    bool
+	// Search is more text that a search finds, such as what About leaves out.
+	Search string
+	On     bool
 	// Confirm is a question that must be answered with y before the item is
 	// ticked. Empty means that no confirmation is needed.
 	Confirm string
 }
 
-// All is a row that ticks every item of one group at once. It never touches an
-// item that needs a confirmation.
-type All struct {
-	Group, Name, Why string
-}
-
-// List lets somebody tick items.
+// List lets somebody tick items. The heading of a group ticks all its items at once.
 type List struct {
 	Title string
-	All   All // Shown above the items, if its group has any.
-	Items []Item
+	Why   map[string]string // What to say about the heading of a group, if anything.
+	Items []Item            // The items of a group follow each other.
 }
 
-// allRow stands for the row of All among the positions of items.
-const allRow = -1
+// row is a line of the list: the heading of a group, or one item.
+type row struct {
+	group string
+	item  int   // heading for a heading.
+	items []int // Of a heading: the items below it that are shown.
+}
 
-// members returns the positions that the row of All stands for.
-func (l List) members() (out []int) {
+const heading = -1
+
+// rows returns the headings and items that contain a text. A heading stays if one of
+// its items does, and it acts only on those, so nothing changes out of sight.
+func (l List) rows(search string) (out []row) {
+	search = strings.ToLower(search)
+	head := -1
 	for i, it := range l.Items {
-		if l.All.Name != "" && it.Group == l.All.Group && it.Confirm == "" {
-			out = append(out, i)
+		if !strings.Contains(strings.ToLower(it.Name+" "+it.About+" "+it.Search), search) {
+			continue
 		}
+		if head < 0 || out[head].group != it.Group {
+			head = len(out)
+			out = append(out, row{group: it.Group, item: heading})
+		}
+		out[head].items = append(out[head].items, i)
+		out = append(out, row{group: it.Group, item: i})
 	}
 	return out
 }
 
-func (l List) ticked() (on, total int) {
-	members := l.members()
-	for _, i := range members {
+func (l List) ticked(items []int) (on int) {
+	for _, i := range items {
 		if l.Items[i].On {
 			on++
 		}
 	}
-	return on, len(members)
+	return on
 }
 
-// toggleAll ticks all members, or unticks them if all are ticked already.
-func (l List) toggleAll() {
-	on, total := l.ticked()
-	for _, i := range l.members() {
-		l.Items[i].On = on < total
+// toggle ticks all items, or unticks them if all are ticked already. An item that
+// needs a confirmation is never ticked here, only unticked.
+func (l List) toggle(items []int) {
+	free := slices.DeleteFunc(slices.Clone(items), func(i int) bool { return l.Items[i].Confirm != "" })
+	if l.ticked(free) < len(free) {
+		for _, i := range free {
+			l.Items[i].On = true
+		}
+		return
+	}
+	for _, i := range items {
+		l.Items[i].On = false
 	}
 }
 
-// row returns the mark, the name and the rest of a row.
-func (l List) row(i int) (mark, name, about string) {
-	if i == allRow {
-		on, total := l.ticked()
+// texts returns the mark, the name and the rest of a row.
+func (l List) texts(r row) (mark, name, about string) {
+	if r.item == heading {
+		on := l.ticked(r.items)
 		mark = "[-]"
 		switch on {
-		case total:
+		case len(r.items):
 			mark = "[x]"
 		case 0:
 			mark = "[ ]"
 		}
-		return mark, l.All.Name, fmt.Sprintf("%d of %d ticked", on, total)
+		return mark, r.group, fmt.Sprintf("%d of %d ticked", on, len(r.items))
 	}
 	mark = "[ ]"
-	if l.Items[i].On {
+	if l.Items[r.item].On {
 		mark = "[x]"
 	}
-	return mark, l.Items[i].Name, l.Items[i].About
+	return mark, l.Items[r.item].Name, l.Items[r.item].About
 }
 
-// find returns the rows that contain a text.
-func (l List) find(search string) (out []int) {
-	search = strings.ToLower(search)
-	if len(l.members()) > 0 && strings.Contains(strings.ToLower(l.All.Name), search) {
-		out = append(out, allRow)
-	}
-	for i, it := range l.Items {
-		if strings.Contains(strings.ToLower(it.Name+" "+it.About), search) {
-			out = append(out, i)
-		}
-	}
-	return out
-}
-
-// first returns where a search starts. Who searches means a single row, so the row
-// for all is only selected if nothing else was found.
-func (l List) first(search string) int {
-	if found := l.find(search); search != "" && len(found) > 1 && found[0] == allRow {
+// start returns where a search starts. Who searches means a single item, not the
+// heading above it.
+func start(search string) int {
+	if search != "" {
 		return 1
 	}
 	return 0
@@ -116,7 +119,7 @@ func (u *UI) Choose(ctx context.Context, l List) ([]Item, error) {
 	}
 	at, top := 0, 0 // Positions among the shown rows, and among the drawn lines.
 	search, confirming := "", false
-	nameWidth := Width(l.All.Name)
+	nameWidth := 0
 	for _, it := range l.Items {
 		if it.About != "" { // Otherwise the name has the whole line.
 			nameWidth = max(nameWidth, Width(Clean(it.Name)))
@@ -125,30 +128,30 @@ func (u *UI) Choose(ctx context.Context, l List) ([]Item, error) {
 	err := u.session(true, func() error {
 		for {
 			columns, rows := u.Size()
-			shown := l.find(search)
+			shown := l.rows(search)
 			at = max(0, min(at, len(shown)-1))
 			var body []Line
-			group, selected := "", 0
-			for n, i := range shown {
-				if i != allRow && l.Items[i].Group != group {
-					group = l.Items[i].Group
-					body = append(body, S(Plain, "  "+group))
-				}
+			selected := 0
+			cells := min(nameWidth, max(12, columns/3))
+			for n, r := range shown {
 				pointer, nameStyle := "    ", Plain
 				if n == at {
 					pointer, nameStyle, selected = "  ❯ ", Accent, len(body)
 				}
-				mark, name, about := l.row(i)
+				mark, name, about := l.texts(r)
 				style := Plain
-				if i != allRow && l.Items[i].On && l.Items[i].Confirm != "" {
+				if r.item != heading && l.Items[r.item].On && l.Items[r.item].Confirm != "" {
 					style = Warn
 				}
-				line := Line{{Accent, pointer}, {style, mark + " "}}
+				if r.item == heading {
+					body = append(body, Line{{Accent, pointer}, {style, mark + " "}, {nameStyle, Pad(name, cells+2) + "  "}, {Dim, about}})
+					continue
+				}
+				line := Line{{Accent, pointer + "  "}, {style, mark + " "}}
 				if about == "" {
 					body = append(body, line.Add(nameStyle, name))
 					continue
 				}
-				cells := min(nameWidth, max(12, columns/3))
 				body = append(body, append(line, Span{nameStyle, Pad(Cut(name, cells), cells) + "  "}, Span{Dim, about}))
 			}
 			// Title, blank, body, blank, two lines about the row, keys.
@@ -169,11 +172,15 @@ func (u *UI) Choose(ctx context.Context, l List) ([]Item, error) {
 			if len(shown) == 0 {
 				view[0] = L("  Nothing contains \"" + search + "\".")
 			} else {
-				about, style := l.All.Why, Plain
-				if i := shown[at]; i != allRow {
-					about = l.Items[i].Why
+				r := shown[at]
+				about, style := l.Why[r.group], Plain
+				if about == "" {
+					about = "Space ticks or unticks all rows below this heading."
+				}
+				if r.item != heading {
+					about = l.Items[r.item].Why
 					if confirming {
-						about, style = l.Items[i].Confirm+" Press y to confirm, any other key to leave it unticked.", Accent
+						about, style = l.Items[r.item].Confirm+" Press y to confirm, any other key to leave it unticked.", Accent
 					}
 				}
 				for _, text := range twoLines(about, columns-6) {
@@ -185,9 +192,12 @@ func (u *UI) Choose(ctx context.Context, l List) ([]Item, error) {
 				found := "   search: " + search
 				title = L(Cut("  "+l.Title, max(0, columns-1-Width(Clean(found))))).Add(Accent, found)
 			}
-			keys := "↑↓ move · Space tick · type to search · Enter finish · Esc back"
+			keys := "↑↓ move · Tab next group · Space tick · type to search · Enter finish · Esc back"
+			if columns < 100 {
+				keys = "↑↓ Tab · Space tick · type to search · Enter finish · Esc back"
+			}
 			if columns < 78 {
-				keys = "↑↓ · Space tick · Enter finish · Esc back"
+				keys = "↑↓ Tab · Space tick · Enter finish · Esc back"
 			}
 			if columns < 58 {
 				keys = "Space tick · Enter done · Esc back"
@@ -203,7 +213,7 @@ func (u *UI) Choose(ctx context.Context, l List) ([]Item, error) {
 			if confirming && k != keyResize {
 				confirming = false
 				if k == "y" || k == "Y" {
-					l.Items[shown[at]].On = true
+					l.Items[shown[at].item].On = true
 				}
 				continue
 			}
@@ -220,15 +230,27 @@ func (u *UI) Choose(ctx context.Context, l List) ([]Item, error) {
 				at = 0
 			case keyEnd:
 				at = len(shown) - 1
+			case keyTab: // The last group is followed by the first.
+				at++
+				for at < len(shown) && shown[at].item != heading {
+					at++
+				}
+				if at >= len(shown) {
+					at = 0
+				}
+			case keyBackTab:
+				for at--; at > 0 && shown[at].item != heading; {
+					at--
+				}
 			case keySpace:
 				if len(shown) == 0 {
 					continue
 				}
-				if shown[at] == allRow {
-					l.toggleAll()
+				if shown[at].item == heading {
+					l.toggle(shown[at].items)
 					continue
 				}
-				it := &l.Items[shown[at]]
+				it := &l.Items[shown[at].item]
 				if !it.On && it.Confirm != "" {
 					confirming = true
 				} else {
@@ -237,7 +259,7 @@ func (u *UI) Choose(ctx context.Context, l List) ([]Item, error) {
 			case keyErase:
 				if r := []rune(search); len(r) > 0 {
 					search = string(r[:len(r)-1])
-					at = l.first(search)
+					at = start(search)
 				}
 			case keyEsc:
 				if search == "" {
@@ -245,14 +267,15 @@ func (u *UI) Choose(ctx context.Context, l List) ([]Item, error) {
 				}
 				search = ""
 				if len(shown) > 0 { // Stays on the row that was found.
-					at = slices.Index(l.find(search), shown[at])
+					was := shown[at]
+					at = slices.IndexFunc(l.rows(search), func(r row) bool { return r.group == was.group && r.item == was.item })
 				}
 			case keyEnter:
 				return nil
 			case keyResize, keyOther:
 			default:
 				search += string(k)
-				at = l.first(search)
+				at = start(search)
 			}
 		}
 	})
@@ -271,16 +294,17 @@ func twoLines(text string, cells int) []string {
 func (u *UI) chooseNumbers(ctx context.Context, l List) error {
 	u.PrintWhole(L("  " + l.Title))
 	for {
-		group := ""
-		for _, i := range l.find("") {
-			if i != allRow && l.Items[i].Group != group {
-				group = l.Items[i].Group
-				u.PrintWhole(L("  " + group))
+		var heads []row // Chosen with a letter, the items with a number.
+		for _, r := range l.rows("") {
+			mark, name, about := l.texts(r)
+			if r.item == heading {
+				u.PrintWhole(L(fmt.Sprintf("  %3c) %s %s  %s", 'a'+len(heads), mark, name, about)))
+				heads = append(heads, r)
+				continue
 			}
-			mark, name, about := l.row(i)
-			u.PrintWhole(L(fmt.Sprintf("  %3d) %s %s  %s", i+1, mark, name, about)))
+			u.PrintWhole(L(fmt.Sprintf("  %3d)   %s %s  %s", r.item+1, mark, name, about)))
 		}
-		answer, err := u.line(ctx, "  Type numbers to change, separated by spaces. Enter alone finishes, q goes back:")
+		answer, err := u.line(ctx, "  Type numbers to change, or letters for whole groups, separated by spaces. Enter alone finishes, q goes back:")
 		if err != nil {
 			return err
 		}
@@ -291,13 +315,13 @@ func (u *UI) chooseNumbers(ctx context.Context, l List) error {
 			return ErrCancelled
 		}
 		for _, field := range strings.Fields(answer) {
-			n, err := strconv.Atoi(field)
-			if err == nil && n == 0 && len(l.members()) > 0 { // The row above number 1.
-				l.toggleAll()
+			if at := int(field[0]) - 'a'; len(field) == 1 && at >= 0 && at < len(heads) {
+				l.toggle(heads[at].items)
 				continue
 			}
+			n, err := strconv.Atoi(field)
 			if err != nil || n < 1 || n > len(l.Items) {
-				u.PrintWhole(L("  " + field + " is not one of the numbers."))
+				u.PrintWhole(L("  " + field + " is not in the list."))
 				continue
 			}
 			it := &l.Items[n-1]

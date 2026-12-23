@@ -86,8 +86,8 @@ func TextSetting(ref schema.ColumnRef) bool {
 	switch {
 	case slices.Contains(textSettings, last), flagName(words):
 		return true
-	case last == "state": // Next to an address it is a part of the address.
-		return !slices.ContainsFunc(ref.Table.Columns, func(c schema.Column) bool {
+	case last == "state": // Of a person, or next to an address, it is a part of the address.
+		return !peopleTable(ref.Table) && !slices.ContainsFunc(ref.Table.Columns, func(c schema.Column) bool {
 			w := schema.Words(c.Name)
 			return mentions(w, "address", "unsure") || slices.Contains(w, "country")
 		})
@@ -147,7 +147,7 @@ func CareFor(refs []schema.ColumnRef, joined bool) Care {
 	care := AppData
 	for _, ref := range refs {
 		// The title of a diagnosis is personal, although "title" says nothing.
-		if LooksPersonal(ref) || joined && keyTopicOf(ref) != "" || personalTable(ref.Table) && !limitedSetting(ref) {
+		if LooksPersonal(ref) || joined && keyTopicOf(ref) != "" || personalTable(ref.Table) && !limitedSetting(ref) || aboutPerson(ref) {
 			return LikelyPersonal
 		}
 		if joined || !TextSetting(ref) && !plainValue(ref) {
@@ -155,6 +155,25 @@ func CareFor(refs []schema.ColumnRef, joined bool) Care {
 		}
 	}
 	return care
+}
+
+// aboutPerson recognises text in a table of people, such as the designation of a user.
+// Only what looks like a setting is left out.
+func aboutPerson(ref schema.ColumnRef) bool {
+	c := ref.Column()
+	return c.Kind == schema.KindString && c.Enum == nil && !TextSetting(ref) && peopleTable(ref.Table)
+}
+
+// peopleTable reports whether each row of a table is most likely a person.
+func peopleTable(t *schema.Table) bool {
+	words := schema.Words(t.Name)
+	if len(words) > 0 && slices.Contains(people, words[len(words)-1]) {
+		return true
+	}
+	// Such as user_personal_data. The name alone is not enough: user_menus is no person.
+	return hasContact(t) && slices.ContainsFunc(words, func(w string) bool {
+		return slices.Contains(people, w) || w == "personal" || w == "profile" || w == "profiles"
+	})
 }
 
 // plainValue recognises columns whose type leaves no room for text: numbers, yes or

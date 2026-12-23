@@ -81,7 +81,7 @@ func TestTickAllAppData(t *testing.T) {
 		"off":     {[]step{{text: tickTitle, keys: space + enter}}, checked},
 		"partial": {[]step{{text: tickTitle, keys: "layout" + space + enter}}, checked + " booths.theme_color halls.theme_color"},
 		"partial, then all": {[]step{{text: tickTitle, keys: "layout" + space}, {text: "[ ] layout", keys: esc},
-			{text: "[-] All app data", keys: "\x1b[H" + space + enter}}, checked + " booths.layout booths.theme_color halls.theme_color"},
+			{text: "[-] App data", keys: "\x1b[H" + space + enter}}, checked + " booths.layout booths.theme_color halls.theme_color"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p, open := newBooths(t)
@@ -101,7 +101,7 @@ func TestNothingTickedNeedsNoSecondScreen(t *testing.T) {
 	p := newProjectDir(t, database)
 	out := p.run(press(step{text: question, keys: down + enter}, step{text: tickTitle, keys: "title" + space + enter}), "notes:1")
 	expect(t, out, cli.ExitOK, "DONE")
-	if strings.Contains(out.stderr, isRight) || strings.Contains(out.stderr, "All app data") || p.kept() != "" {
+	if strings.Contains(out.stderr, isRight) || strings.Contains(out.stderr, "App data") || p.kept() != "" {
 		t.Errorf("real: %q\n%s", p.kept(), out.stderr)
 	}
 }
@@ -111,7 +111,7 @@ func TestGoingBackKeepsTicks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p, open := newBooths(t)
 			in := press(open, step{text: tickTitle, keys: "layout" + space + enter}, step{text: isRight, keys: back},
-				step{text: "[-] All app data", keys: "email" + space}, step{text: "Copy its real values?", keys: "y"},
+				step{text: "[-] App data", keys: "email" + space}, step{text: "Copy its real values?", keys: "y"},
 				step{text: "[x] email", keys: enter}, step{text: "Real values that look personal (1)", keys: enter})
 			expect(t, p.run(in, "init", seedHall), cli.ExitOK, "SAVED")
 			if got := p.kept(); strings.Contains(got, "layout") || !strings.Contains(got, "visitors.email") {
@@ -199,8 +199,8 @@ func TestTicksOnADumbTerminal(t *testing.T) {
 	const list, menu = "Enter alone finishes", "Type a number"
 	p, _ := newBooths(t)
 	p.dumb = true
-	in := press(step{text: menu, keys: "4\n"}, step{text: list, keys: "0\n"}, step{text: "[ ] All app data", keys: "6\n"}, step{text: "Copy its real values?", keys: "y\n"},
-		step{text: list, keys: "\n"}, step{text: menu, keys: "2\n"}, step{text: "[ ] All app data", keys: "\n"}, step{text: menu, keys: "1\n"})
+	in := press(step{text: menu, keys: "4\n"}, step{text: list, keys: "a\n"}, step{text: "[ ] App data", keys: "6\n"}, step{text: "Copy its real values?", keys: "y\n"},
+		step{text: list, keys: "\n"}, step{text: menu, keys: "2\n"}, step{text: "[ ] App data", keys: "\n"}, step{text: menu, keys: "1\n"})
 	out := p.run(in, "init", seedHall)
 	t.Log(out.stderr)
 	expect(t, out, cli.ExitOK, "SAVED", "Real values that look personal (1)")

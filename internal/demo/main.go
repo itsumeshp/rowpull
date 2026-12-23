@@ -131,8 +131,8 @@ func (d *demo) story() error {
 		return errors.New("the refused export left a file")
 	}
 
-	d.heading("On a terminal the same command asks one question. The demo presses Enter")
-	if err := d.rowpull("\n", cli.ExitOK, "DONE", seed); err != nil {
+	d.heading("On a terminal the same command asks for the database and for what to hide. The demo presses Enter twice")
+	if err := d.rowpull("\n\n", cli.ExitOK, "DONE", seed); err != nil {
 		return err
 	}
 	if err := d.checkFile(); err != nil {
@@ -194,7 +194,7 @@ func (d *demo) checkFile() error {
 			return fmt.Errorf("rowpull.json contains %q", never)
 		}
 	}
-	fmt.Println("    One key gave rowpull.json, without a password and with a decision for every column")
+	fmt.Println("    Two keys gave rowpull.json, without a password and with a decision for every column")
 	return nil
 }
 

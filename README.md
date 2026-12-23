@@ -28,7 +28,7 @@ $ rowpull orders:48213
     Cancel
 ```
 
-Press Enter, and `orders-48213.sql` is there.
+Press Enter, and `orders-48213.sql` is there. The first time in a project, rowpull also asks if this is the right database.
 
 A customer reports a bug in order 48213. Your local data is fake, so you can't reproduce it. A full production dump is large and full of personal data. rowpull gives you that order with its customer, items, products and payments, and nothing else.
 
@@ -69,12 +69,12 @@ rowpull orders                    # lists the highest ids, and you pick one
 rowpull orders:48213 --dry-run    # only shows what would be copied and masked
 ```
 
-The first time, rowpull shows what it found and asks one question:
+The first time, rowpull asks if this is the right database for this project. Then it shows what it found and asks what to hide:
 
 - **Hide everything unclear.** The safest answer, and the one that Enter picks. Ids, links, numbers, yes/no columns and fixed lists (`ENUM`, `SET`) stay real unless their name looks personal. Hidden dates move by up to 180 days, so their order is lost.
 - **Hide personal data, keep app settings.** Also keeps short text that looks like a setting by its name, such as `event_type` or `theme_color`. Your app is more likely to work with the copy. Text can hold anything, so press `d` and read the list first.
 - **The same with real dates.** Dates such as `created_at` stay real too. Birth dates stay hidden.
-- **Choose columns myself.** A list with ticks. A ticked column is copied with its real value, an unticked one is hidden. App data and everything that does not look personal starts ticked, so look through "Check these". Personal data starts unticked, and each tick there needs a `y`. Before anything is saved, you see every column that will be real.
+- **Choose columns myself.** A list with ticks. A ticked column is copied with its real value, an unticked one is hidden. App data and everything that does not look personal starts ticked, so look through "Check these". Personal data starts unticked, and each tick there needs a `y`. Space on a heading ticks or unticks its whole group, but never ticks personal data. Tab jumps to the next group. Type a table name to see only its columns, and the headings then act on those. Before anything is saved, you see every column that will be real.
 
 The answer goes into `rowpull.json`. It holds no data and no password, so commit it for your team. Later exports ask nothing. If a table has a new column, rowpull asks about that one.
 
@@ -94,6 +94,24 @@ rowpull orders:48213 --load
 **A local port or socket can still lead to a remote server**, through an SSH tunnel, `kubectl port-forward` or a cloud database proxy. rowpull refuses the server your data comes from, but it cannot recognise any other remote server. Read the server name it prints before you answer. If your source is itself a MySQL on this machine, add `--allow-same-server`. Details are in `rowpull help safety`.
 
 To see all of this with fake data, run `make up` and `make demo`.
+
+## Several projects
+
+`ROWPULL_DSN` belongs to your terminal, and `rowpull.json` belongs to a folder. After `cd` to another project, the variable still leads to the first database. So give each project its own variables, by name, in its `rowpull.json`:
+
+```json
+"databases": ["shop", "shop_staging"],
+"source_env": "SHOP_DSN",
+"local_env": "SHOP_LOCAL_DSN"
+```
+
+```bash
+export SHOP_DSN='reader:password@tcp(db.example.com:3306)/shop'
+```
+
+rowpull writes `databases` itself. It holds only names, never a host, user or password. If you are connected to a database that is not in the list, rowpull stops before it reads a row. You can cancel, use it once, or add it to the list. In a pipe or in CI it fails, unless you pass `--allow-other-database`.
+
+Only the name is compared. Two servers that both have a database `shop` look the same. A `rowpull.json` from an older version has no list and works without this check. `rowpull init orders:48213` adds the name.
 
 ## The policy
 
@@ -158,6 +176,7 @@ Some tables know a person only by a phone number, an email or a username. rowpul
 - **Masked is not anonymous.** Kept columns, ids and links between rows can still identify people.
 - **`keep` means copied as it is.** An email typed inside a kept text column is exported, unless the same email is masked in another column of the slice.
 - **Suggestions are only a start.** They come from English column names. Review every line.
+- **Deleted records are copied too.** If `deleted_at` is set, rowpull warns you, because an app with soft deletes does not show the record.
 - **Relation warnings are guesses.** They come from column names, so some relations are missed. No warning does not prove that a slice is complete.
 - **MySQL 8 only.** MySQL 5.7 and MariaDB are untested and probably fail.
 - **Memory.** The whole slice is held in memory.

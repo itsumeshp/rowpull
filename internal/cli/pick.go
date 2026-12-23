@@ -91,7 +91,7 @@ func pick(ctx context.Context, cfg *settings, env Env) error {
 	if err != nil {
 		return err
 	}
-	env.UI.Print(header(*cfg)...)
+	cfg.showHeader(env)
 	done := env.UI.Busy("Looking for records")
 	defer func() { done() }()
 	snap, sc, _, err := connect(ctx, *cfg)
@@ -148,7 +148,6 @@ func pick(ctx context.Context, cfg *settings, env Env) error {
 		return ui.ErrCancelled
 	}
 	cfg.seed = seed.Seed{Table: t.Name, Raw: ids[at]}
-	cfg.picked = true
 	return nil
 }
 
@@ -247,7 +246,7 @@ func (p *proposal) review(ctx context.Context, cfg settings, env Env) (changed i
 	if len(problems) > 0 {
 		return 0, fmt.Errorf("these choices do not fit together, nothing was saved:\n  %s", strings.Join(problems, "\n  "))
 	}
-	return changed, p.store(ctx, cfg, pol, cfg.project.Relations)
+	return changed, p.store(ctx, cfg, env, pol, cfg.project.Relations)
 }
 
 // decided makes a row for each column of the slice that has a decision. Columns with
