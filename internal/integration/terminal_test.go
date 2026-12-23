@@ -176,6 +176,14 @@ var (
 	buildErr  error
 )
 
+// output returns all that was written so far. The reader of the terminal can still
+// be adding to it.
+func (d *display) output() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return string(d.raw)
+}
+
 // terminal runs the real binary in a pseudo terminal.
 type terminal struct {
 	*display
@@ -484,7 +492,7 @@ func TestTerminalStyles(t *testing.T) {
 		if open := undecided(p.file()); len(open) > 0 {
 			t.Errorf("%v: undecided or kept: %v", env, open)
 		}
-		return string(r.raw), screen
+		return r.output(), screen
 	}
 	if raw, _ := run(map[string]string{}, enter); !colour.MatchString(raw) {
 		t.Error("no colour on a normal terminal, so this test proves nothing")
@@ -512,8 +520,8 @@ func TestTerminalHostileNames(t *testing.T) {
 	check := func(r *terminal, code int, texts ...string) {
 		t.Helper()
 		r.end(code, texts...) // It reports every sequence that rowpull itself does not use.
-		if strings.Contains(string(r.raw), "\x1b]") || strings.Contains(string(r.raw), "\u009b") || strings.Contains(string(r.raw), "\x07") {
-			t.Errorf("a control sequence got through: %q", r.raw)
+		if strings.Contains(r.output(), "\x1b]") || strings.Contains(r.output(), "\u009b") || strings.Contains(r.output(), "\x07") {
+			t.Errorf("a control sequence got through: %q", r.output())
 		}
 	}
 	p := newProjectDir(t, database)
