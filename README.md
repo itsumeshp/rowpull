@@ -41,7 +41,7 @@ The bug is still there. The customer is not. In this test shop with about 5,000 
 **Linux** (Intel or AMD):
 
 ```bash
-curl -L https://github.com/itsumeshp/rowpull/releases/download/v0.2.1/rowpull_v0.2.1_linux_amd64.tar.gz | tar -xz rowpull
+curl -L https://github.com/itsumeshp/rowpull/releases/latest/download/rowpull_linux_amd64.tar.gz | tar -xz rowpull
 mkdir -p ~/.local/bin && mv rowpull ~/.local/bin/
 ```
 
