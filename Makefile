@@ -25,7 +25,8 @@ test: check
 demo:
 	go run ./internal/demo
 
-# Release archives for every platform, with checksums, in dist/.
+# Release archives for every platform, with checksums, in dist/. The names have no
+# version, so that the link to the latest release in the README stays the same.
 VERSION ?= dev
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 
@@ -37,7 +38,7 @@ dist:
 	  dir=dist/build/$${os}_$$arch; mkdir -p $$dir; cp LICENSE README.md $$dir/; \
 	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath \
 	    -ldflags "-s -w -X main.version=$(VERSION)" -o $$dir/$$bin ./cmd/rowpull; \
-	  tar -C $$dir -czf dist/rowpull_$(VERSION)_$${os}_$$arch.tar.gz $$bin LICENSE README.md; \
+	  tar -C $$dir -czf dist/rowpull_$${os}_$$arch.tar.gz $$bin LICENSE README.md; \
 	  echo "built $$os/$$arch"; \
 	done
 	@cd dist && sha256sum *.tar.gz > checksums.txt
