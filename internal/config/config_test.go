@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 const full = `{
   "version": 1,
+  "databases": ["shop", "shop_staging"],
   "source_env": "SHOP_DSN",
   "local_env": "LOCAL_DSN",
   "relations": {
@@ -25,7 +27,7 @@ func TestRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.SourceEnv != "SHOP_DSN" || f.LocalEnv != "LOCAL_DSN" || len(f.Relations.Polymorphic) != 1 || len(f.Policy.Tables["users"]) != 2 {
+	if !slices.Equal(f.Databases, []string{"shop", "shop_staging"}) || f.SourceEnv != "SHOP_DSN" || f.LocalEnv != "LOCAL_DSN" || len(f.Relations.Polymorphic) != 1 || len(f.Policy.Tables["users"]) != 2 {
 		t.Errorf("read %+v", f)
 	}
 	first, err := f.Format()
@@ -50,6 +52,32 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+func TestDatabaseNames(t *testing.T) {
+	odd := []string{"shop", `a "quoted" one`, `back\slash`, "दुकान", "<b>&", "with space", "tab\there", "x\u2028y", "it's", "a-b.c$", "me@home", strings.Repeat("é", 64)}
+	f := New()
+	f.Databases = odd
+	data, err := f.Format()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := Parse(data); err != nil || !slices.Equal(again.Databases, odd) {
+		t.Errorf("read %v, %v from\n%s", again, err, data)
+	}
+	if !bytes.HasPrefix(data, []byte("{\n  \"version\": 1,\n  \"databases\": [\"shop\", ")) || !bytes.Contains(data, []byte("<b>&")) {
+		t.Errorf("unexpected form:\n%s", data)
+	}
+	for _, bad := range []string{"", "root:hunter2@tcp(db:3306)/shop", "root:hunter2@/shop", "tcp(hunter2:3306)/shop", "mysql://root:hunter2@db/shop", "root:hunter2@db",
+		"reader@hunter2/shop", "hunter2:3306/shop", "mysql:host=hunter2;dbname=shop", "Server=hunter2;Uid=root", strings.Repeat("hunter2", 10), "hunter2\xff"} {
+		if err := CheckDatabase(bad); err == nil || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%q gives %v", bad, err)
+		}
+		f.Databases = []string{bad}
+		if data, err := f.Format(); err == nil || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%q was written, or is in the error: %v\n%s", bad, err, data)
+		}
+	}
+}
+
 func TestParseIsStrict(t *testing.T) {
 	const secret = "hunter2"
 	tests := []struct{ name, text, want string }{
@@ -61,6 +89,15 @@ func TestParseIsStrict(t *testing.T) {
 		{"DSN instead of a name", `{"version": 1, "tables": {}, "source_env": "u:hunter2@tcp(h)/d"}`, "name of an environment variable"},
 		{"local DSN instead of a name", `{"version": 1, "tables": {}, "local_env": "u:hunter2@tcp(h)/d"}`, "name of an environment variable"},
 		{"name is no text", `{"version": 1, "tables": {}, "local_env": 5}`, "name of an environment variable"},
+		{"DSN in the databases", `{"version": 1, "tables": {}, "databases": ["shop", "u:hunter2@tcp(h)/d"]}`, "never a connection string"},
+		{"DSN instead of the databases", `{"version": 1, "tables": {}, "databases": "u:hunter2@tcp(h)/d"}`, "list of database names"},
+		{"databases of another type", `{"version": 1, "tables": {}, "databases": ["hunter2", 5]}`, "list of database names"},
+		{"no database in the list", `{"version": 1, "tables": {}, "databases": []}`, "list of database names"},
+		{"null as databases", `{"version": 1, "tables": {}, "databases": null}`, "list of database names"},
+		{"null as a database", `{"version": 1, "tables": {}, "databases": [null]}`, "empty name"},
+		{"empty database", `{"version": 1, "tables": {}, "databases": ["hunter2", ""]}`, "empty name"},
+		{"database twice", `{"version": 1, "tables": {}, "databases": ["hunter2", "hunter2"]}`, "same name twice"},
+		{"databases twice", `{"version": 1, "tables": {}, "databases": ["a"], "databases": ["b"]}`, `duplicate key "databases"`},
 		{"no version", `{"tables": {}}`, "version"},
 		{"extra content", `{"version": 1, "tables": {}} {}`, "extra content"},
 		{"list", `[]`, "JSON object"},

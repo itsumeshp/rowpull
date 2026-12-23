@@ -68,6 +68,18 @@ func TestWidths(t *testing.T) {
 	}
 }
 
+func TestCutStart(t *testing.T) {
+	for _, tt := range []struct {
+		text  string
+		cells int
+		want  string
+	}{{"/a/shop.json", 12, "/a/shop.json"}, {"/a/shop.json", 10, "…shop.json"}, {"日本語", 4, "…語"}, {"abc", 1, "…"}} {
+		if got := CutStart(tt.text, tt.cells); got != tt.want {
+			t.Errorf("CutStart(%q, %d) = %q, want %q", tt.text, tt.cells, got, tt.want)
+		}
+	}
+}
+
 func TestKeys(t *testing.T) {
 	in, feed := io.Pipe()
 	u := New(Config{In: in, Out: io.Discard})

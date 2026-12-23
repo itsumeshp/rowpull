@@ -64,10 +64,12 @@ type settings struct {
 	existing   load.Existing
 	yes        bool
 	sameServer bool
+	allowOther bool     // Accept a database that rowpull.json is not for, this once.
+	sourceEnv  string   // The variable that the source comes from, empty with --dsn.
 	project    *project // Nil without a rowpull.json.
 	started    bool     // The header was shown.
 	terminal   bool     // Somebody can read and answer.
-	picked     bool     // The record was chosen from a list, below a header.
+	headed     bool     // The header is on the screen.
 	pol        *policy.Policy
 	decided    bool         // The user has just answered.
 	masker     *mask.Masker // Kept while questions are asked, so that examples stay true.
@@ -134,7 +136,8 @@ func RunEnv(ctx context.Context, args []string, env Env) int {
 	default:
 		do = runPolicy
 	}
-	if cfg.seed.Table != "" && cfg.seed.Raw == "" {
+	err = cfg.checkDatabase(ctx, env)
+	if err == nil && cfg.seed.Table != "" && cfg.seed.Raw == "" {
 		err = pick(ctx, &cfg, env)
 	}
 	if err == nil {
@@ -185,6 +188,7 @@ func parseArgs(args []string) (settings, error) {
 	fs.StringVar(&existing, "existing", "", "")
 	fs.BoolVar(&cfg.yes, "yes", false, "")
 	fs.BoolVar(&cfg.sameServer, "allow-same-server", false, "")
+	fs.BoolVar(&cfg.allowOther, "allow-other-database", false, "")
 	seeds, err := parseMixed(fs, args)
 	if err != nil {
 		return cfg, err
@@ -267,7 +271,7 @@ func (c *settings) complete(env Env) error {
 		}
 	}
 	if c.dsn == "" {
-		c.dsn = env.Getenv(source)
+		c.dsn, c.sourceEnv = env.Getenv(source), source
 	}
 	if c.dsn == "" {
 		return noSource(source, c)

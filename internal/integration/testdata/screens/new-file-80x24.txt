@@ -1,0 +1,12 @@
+
+  This project has no rowpull.json yet. Your answers will be saved there.
+
+    database      shop
+    new file      /home/me/shop/rowpull.json
+
+  Use database "shop" for this project?
+  ❯ Yes
+    Cancel
+
+  The name of the database is saved with your answers.
+  ↑↓ move · Enter select · Esc cancel

@@ -35,6 +35,7 @@ func parseRelationsArgs(args []string) (settings, error) {
 	flags.SetOutput(io.Discard)
 	flags.Usage = func() {}
 	flags.StringVar(&cfg.dsn, "dsn", "", "")
+	flags.BoolVar(&cfg.allowOther, "allow-other-database", false, "")
 	flags.StringVar(&cfg.relations, "relations", "", "")
 	command := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {

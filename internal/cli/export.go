@@ -32,16 +32,14 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 	stdout := io.Writer(cleaner{env.Stdout}) // For the tables of a dry run. SQL is written elsewhere.
 	detail := cfg.verbose || cfg.dryRun
 	v := newView(env, detail)
-	if cfg.project == nil && cfg.policy == "" && !cfg.unsafe && !cfg.dryRun {
-		cfg.project = newProject(env.Dir) // Only with a terminal, see complete.
-	}
 	if !cfg.started {
 		cfg.started = true
-		if env.UI != nil && !cfg.picked {
-			env.UI.Print(header(cfg)...)
-		}
+		cfg.showHeader(env)
 		if cfg.project != nil && cfg.project.disk != nil {
 			sayProject(cfg, v)
+			if cfg.project.database != "" { // Only with a terminal.
+				v.aside("No database name in " + cfg.project.name + " yet. To add it: " + settings{seed: cfg.seed}.initCommand())
+			}
 		}
 	}
 	if cfg.out != "" {

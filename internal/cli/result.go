@@ -92,9 +92,6 @@ func loadScreen(ctx context.Context, cfg settings, env Env, v *view, target *loa
 	}
 	done()
 
-	field := func(name, value string) ui.Line {
-		return ui.Line{{Text: "    " + ui.Pad(name, 14)}, {Style: ui.Accent, Text: value}}
-	}
 	lines := []ui.Line{nil, ui.S(ui.Warn, "  This will WRITE into"), nil,
 		field("database", target.Database),
 		field("server", target.Address()),

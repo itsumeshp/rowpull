@@ -29,6 +29,7 @@ func parseInitArgs(args []string) (settings, error) {
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
 	fs.StringVar(&cfg.dsn, "dsn", "", "")
+	fs.BoolVar(&cfg.allowOther, "allow-other-database", false, "")
 	fs.IntVar(&cfg.opts.Depth, "depth", defaultDepth, "")
 	fs.IntVar(&cfg.opts.MaxChildren, "max-children", defaultMaxChildren, "")
 	seeds, err := parseMixed(fs, args)
@@ -48,19 +49,14 @@ func parseInitArgs(args []string) (settings, error) {
 
 // runSetup is 'rowpull init'. On a terminal it is the first half of an export.
 func runSetup(ctx context.Context, cfg settings, env Env) error {
-	created := cfg.project == nil
-	if created {
-		cfg.project = newProject(env.Dir)
-	}
+	created := cfg.project.disk == nil
 	name := shorten(env.Dir, cfg.project.path)
 	if env.UI != nil {
 		var err error
 		if cfg.masker, err = mask.NewMasker(cfg.maskKey); err != nil {
 			return err
 		}
-		if !cfg.picked {
-			env.UI.Print(header(cfg)...)
-		}
+		cfg.showHeader(env)
 		cfg.pol = cfg.project.Policy
 		p, asked, err := decide(ctx, cfg, env)
 		if err != nil {
@@ -73,6 +69,11 @@ func runSetup(ctx context.Context, cfg settings, env Env) error {
 				return err
 			}
 			saved = "   " + count(n, "decision") + " changed"
+			if cfg.project.database != "" { // Nothing else was saved.
+				if err := cfg.saveProject(env); err != nil {
+					return err
+				}
+			}
 		}
 		env.UI.Print(nil, ui.Line{{Style: ui.Good, Text: "  ✓ SAVED   "}, {Style: ui.Accent, Text: name}, {Text: saved}}, nil)
 		if cfg.seed.Table != "" {
@@ -90,7 +91,7 @@ func runSetup(ctx context.Context, cfg settings, env Env) error {
 		return err
 	}
 	added := policy.MergeTables(g.sc, cfg.project.Policy, g.tables)
-	if err := cfg.project.save(); err != nil {
+	if err := cfg.saveProject(env); err != nil {
 		return err
 	}
 	return reportSetup(cfg, env, g, added)

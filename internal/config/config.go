@@ -13,7 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/itsumeshp/rowpull/internal/policy"
 	"github.com/itsumeshp/rowpull/internal/relations"
@@ -28,12 +30,13 @@ const (
 	DefaultLocalEnv  = "ROWPULL_LOCAL_DSN"
 )
 
-// File is the content of rowpull.json: a policy file with three more fields.
+// File is the content of rowpull.json: a policy file with four more fields.
 type File struct {
 	Policy    *policy.Policy
 	Relations relations.Config
-	SourceEnv string // Empty for the default.
-	LocalEnv  string // Empty for the default.
+	Databases []string // Names of the source databases that the decisions are for. Empty if unknown.
+	SourceEnv string   // Empty for the default.
+	LocalEnv  string   // Empty for the default.
 }
 
 // New returns an empty file.
@@ -57,6 +60,10 @@ func Parse(data []byte) (*File, error) {
 			if f.Relations, err = relations.Parse(field.value); err != nil {
 				return nil, fmt.Errorf("relations: %w", err)
 			}
+		case "databases":
+			if f.Databases, err = parseDatabases(field.value); err != nil {
+				return nil, err
+			}
 		case "source_env", "local_env":
 			var name string
 			if json.Unmarshal(field.value, &name) != nil || !envName.MatchString(name) {
@@ -76,6 +83,40 @@ func Parse(data []byte) (*File, error) {
 		return nil, err
 	}
 	return f, nil
+}
+
+// connection matches the usual forms of a connection string.
+var connection = regexp.MustCompile(`(?is)://|:.*@|:\d+/|@.*/|\(.*\)/|\b(host|server|user|uid|password|pwd|dbname)\s*=`)
+
+// CheckDatabase reports why a name cannot be stored. The error does not repeat it,
+// because it may be a connection string.
+func CheckDatabase(name string) error {
+	const longest = 64 // The limit of MySQL.
+	switch {
+	case name == "":
+		return errors.New("databases has an empty name")
+	case connection.MatchString(name):
+		return errors.New("databases must hold only names of databases, never a connection string")
+	case !utf8.ValidString(name) || utf8.RuneCountInString(name) > longest:
+		return errors.New("databases has a name that MySQL does not allow")
+	}
+	return nil
+}
+
+func parseDatabases(value []byte) ([]string, error) {
+	var names []string
+	if json.Unmarshal(value, &names) != nil || len(names) == 0 {
+		return nil, errors.New(`databases must be a list of database names, such as ["shop"]. Leave it out if you do not know them`)
+	}
+	for i, name := range names {
+		if err := CheckDatabase(name); err != nil {
+			return nil, err
+		}
+		if slices.Contains(names[:i], name) {
+			return nil, errors.New("databases has the same name twice")
+		}
+	}
+	return names, nil
 }
 
 type field struct {
@@ -126,6 +167,15 @@ func (f *File) Format() ([]byte, error) {
 		return nil, err
 	}
 	var extra strings.Builder
+	if len(f.Databases) > 0 {
+		names := make([]string, len(f.Databases))
+		for i, name := range f.Databases {
+			if names[i], err = quote(name); err != nil {
+				return nil, err
+			}
+		}
+		extra.WriteString(`  "databases": [` + strings.Join(names, ", ") + "],\n")
+	}
 	for _, env := range []struct{ field, name string }{{"source_env", f.SourceEnv}, {"local_env", f.LocalEnv}} {
 		if env.name != "" {
 			fmt.Fprintf(&extra, "  %q: %q,\n", env.field, env.name)
@@ -156,7 +206,18 @@ func (f *File) Format() ([]byte, error) {
 	if text2, err := again.Policy.Format(); err != nil || !bytes.Equal(text, text2) {
 		return nil, errors.New("the result does not read back the same")
 	}
+	if !slices.Equal(f.Databases, again.Databases) {
+		return nil, errors.New("the databases do not read back the same")
+	}
 	return out, nil
+}
+
+func quote(text string) (string, error) {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(text)
+	return strings.TrimSpace(b.String()), err
 }
 
 // Find looks for the file in dir and its parents, up to the root of the git

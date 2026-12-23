@@ -36,6 +36,9 @@ const (
 // question is the text of the one question before an export.
 const question = "How do you want to continue?"
 
+// useDatabase starts the question before rowpull.json is created.
+const useDatabase = "Use database \""
+
 // isRight is the question after the list, before anything is saved.
 const isRight = "Is this right?"
 
@@ -117,6 +120,7 @@ type project struct {
 	env      map[string]string
 	piped    bool // Stdout is not a screen.
 	dumb     bool // The terminal cannot move the cursor.
+	asks     bool // The test itself answers which database a new file is for.
 }
 
 // newProjectDir makes an empty git repository. Without git, a folder with the
@@ -154,6 +158,13 @@ func (p *project) runContext(ctx context.Context, in *user, args ...string) outp
 		return ""
 	}}
 	if in != nil {
+		if p.asksDatabase(args) {
+			first := step{text: useDatabase, keys: enter}
+			if p.dumb {
+				first = step{text: "Type a number", keys: "\n"}
+			}
+			in.steps = append([]step{first}, in.steps...)
+		}
 		in.out = &stderr
 		defer stderr.closed.Store(true)
 		env.UI = ui.New(ui.Config{In: in, Out: &stderr, Unicode: true, Dumb: p.dumb})
@@ -169,6 +180,19 @@ func (p *project) runContext(ctx context.Context, in *user, args ...string) outp
 		}
 	}
 	return out
+}
+
+// asksDatabase reports whether a command will create rowpull.json, and the test is not
+// about the question that comes first then.
+func (p *project) asksDatabase(args []string) bool {
+	p.t.Helper()
+	_, found, err := config.Find(p.dir)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return !p.asks && !found && !slices.ContainsFunc(args, func(a string) bool {
+		return slices.Contains([]string{"policy", "relations", "--policy", "--unsafe-no-mask", "--dry-run"}, a)
+	})
 }
 
 func (p *project) file() *config.File {

@@ -109,6 +109,19 @@ func Cut(text string, cells int) string {
 	return b.String() + mark
 }
 
+// CutStart shortens text from its start. The end of a path says more.
+func CutStart(text string, cells int) string {
+	text = Clean(text)
+	if Width(text) <= cells {
+		return text
+	}
+	runes := []rune(text)
+	for len(runes) > 0 && Width(string(runes)) > cells-1 {
+		runes = runes[1:]
+	}
+	return "…" + string(runes)
+}
+
 // Pad fills text with spaces up to a number of cells.
 func Pad(text string, cells int) string {
 	return text + strings.Repeat(" ", max(0, cells-Width(text)))

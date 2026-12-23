@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/itsumeshp/rowpull/internal/config"
 	"github.com/itsumeshp/rowpull/internal/relations"
@@ -19,6 +20,8 @@ type project struct {
 	path string
 	name string // The path as seen from the current directory.
 	disk []byte // What the file held when it was last read or written, nil if new.
+	// database is a name that the next save adds to the file. Empty if there is none.
+	database string
 }
 
 // findProject returns nil if there is no file.
@@ -58,7 +61,11 @@ func newProject(dir string) *project {
 
 // save writes the file, unless somebody else has changed it in the meantime.
 func (p *project) save() error {
-	data, err := p.Format()
+	f := *p.File
+	if p.database != "" {
+		f.Databases = append(slices.Clone(f.Databases), p.database)
+	}
+	data, err := f.Format()
 	if err != nil {
 		return fmt.Errorf("format %s: %w", config.Name, err)
 	}
@@ -86,7 +93,7 @@ func (p *project) save() error {
 	if err != nil {
 		return fmt.Errorf("write %s: %w", p.path, err)
 	}
-	p.disk = data
+	p.File.Databases, p.database, p.disk = f.Databases, "", data
 	return nil
 }
 

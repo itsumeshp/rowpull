@@ -1,0 +1,26 @@
+
+  ROWPULL   shop → members 7311
+
+  ! OTHER DATABASE   The decisions here were made for another one.
+
+    connected to  shop
+    decided for   club
+    in the file   /home/me/shop/rowpull.json
+
+  If this is a mistake, cancel. Then go to the right folder, or switch:
+    export ROWPULL_DSN='user:password@tcp(host:3306)/club'
+  To avoid this for good, give each project its own variable. Add for example "source_env": "SHOP_DSN" to
+  rowpull.json.
+
+  ❯ Always allow it for this project
+  ✓ Database "shop" saved in rowpull.json
+
+  ✓ DONE   members-7311.sql   1 row, 1 column hidden
+
+    Hidden is not anonymous. Visible columns are real and can still identify people.
+    Keep it out of git. Add this line to .gitignore: /members-*.sql
+
+  Next: load it into your local database
+        rowpull members:7311 --load
+  Change what is hidden:
+        rowpull init members:7311

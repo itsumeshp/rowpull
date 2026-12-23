@@ -1,0 +1,21 @@
+
+  ROWPULL   shop → members 7311
+
+  ! OTHER DATABASE   The decisions here were made for another one.
+
+    connected to  shop
+    decided for   club
+    in the file   /home/me/shop/rowpull.json
+
+  If this is a mistake, cancel. Then go to the right folder, or switch:
+    export ROWPULL_DSN='user:password@tcp(host:3306)/club'
+  To avoid this for good, give each project its own variable. Add for example "source_env": "SHOP_DSN" to
+  rowpull.json.
+
+  What do you want to do?
+  ❯ Cancel
+    Use it this once
+    Always allow it for this project
+
+  Nothing is read or written.
+  ↑↓ move · Enter select · Esc cancel

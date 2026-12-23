@@ -26,6 +26,7 @@ func parsePolicyArgs(args []string) (settings, error) {
 	flags.SetOutput(io.Discard)
 	flags.Usage = func() {}
 	flags.StringVar(&cfg.dsn, "dsn", "", "")
+	flags.BoolVar(&cfg.allowOther, "allow-other-database", false, "")
 	flags.StringVar(&cfg.policy, "policy", "", "")
 	flags.StringVar(&cfg.relations, "relations", "", "")
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
