@@ -32,15 +32,16 @@ const (
 	Redact        Action = "redact"         // The same placeholder everywhere.
 	Hash          Action = "hash"           // Opaque text, number or bytes.
 	UUID          Action = "uuid"           // A valid random-looking UUID.
+	IP            Action = "ip"             // An address that nobody has.
 	Null          Action = "null"           // NULL.
 	Fixed         Action = "fixed"          // A value from the policy.
-	DateShift     Action = "date_shift"     // Moved by up to MaxDays days.
+	DateShift     Action = "date_shift"     // Moved by a common number of days, up to MaxDays.
 )
 
 // Known reports whether a is one of the actions above.
 func (a Action) Known() bool {
 	switch a {
-	case Keep, Review, Email, PersonName, Phone, StreetAddress, Redact, Hash, UUID, Null, Fixed, DateShift:
+	case Keep, Review, Email, PersonName, Phone, StreetAddress, Redact, Hash, UUID, IP, Null, Fixed, DateShift:
 		return true
 	}
 	return false
@@ -51,7 +52,7 @@ func (a Action) constant() bool { return a == Redact || a == Fixed }
 
 // Joinable reports whether the mask gives different values enough distinct
 // results to be used on columns that relations tie together.
-func (a Action) Joinable() bool { return a == Hash || a == UUID || a == Email || a == Phone }
+func (a Action) Joinable() bool { return a == Hash || a == UUID || a == IP || a == Email || a == Phone }
 
 // Decision is an action with its parameters. Decisions are comparable.
 type Decision struct {
@@ -72,6 +73,14 @@ const (
 	minPhone  = 10 // +999 + 6 digits
 	minStreet = 20
 	minUUID   = 32 // Without dashes. With dashes it is dashedUUID.
+	minIP     = 15 // 255.255.255.255
+)
+
+// Sizes of IP addresses.
+const (
+	ipv4Bytes   = 4
+	ipv6Bytes   = 16
+	longestIPv6 = 39 // Eight groups of four digits.
 )
 
 // Compatible reports why a decision cannot be used on a column. It needs no
@@ -128,6 +137,14 @@ func Compatible(t *schema.Table, col int, d Decision) error {
 			return nil
 		}
 		return needText(minUUID)
+	case IP:
+		if c.Kind == schema.KindBinary {
+			if c.Length != ipv4Bytes && c.Length != ipv6Bytes && (c.DataType == "binary" || c.Length < ipv6Bytes) {
+				return fmt.Errorf("ip needs %d or %d bytes in a binary column, this one has %d", ipv4Bytes, ipv6Bytes, c.Length)
+			}
+			return nil
+		}
+		return needText(minIP)
 	case Null:
 		if !c.Nullable {
 			return errors.New("null cannot be used, the column is NOT NULL")

@@ -112,6 +112,13 @@ func runPolicy(ctx context.Context, cfg settings, env Env) error {
 			}
 		}
 	}
+	if cfg.command == "check" {
+		for _, ref := range p.MovedBirths(sc) { // A warning and no problem, so the result stays the same.
+			if _, err := fmt.Fprintf(stdout, "warning: %s is a date of birth and only moved, use null or a fixed date\n", ref); err != nil {
+				return err
+			}
+		}
+	}
 	for _, problem := range problems {
 		if _, err := fmt.Fprintln(stdout, problem); err != nil {
 			return err

@@ -102,7 +102,7 @@ func (r *typeReader) detect(sc *schema.Schema, rel relations.Config, note func(s
 
 // undeclared returns the findings that can make this slice incomplete, the most
 // relevant first: a collected row that refers to something, then tables that
-// seem to refer to collected rows.
+// seem to refer to collected rows. Columns without a table are not among them, see lost.
 func undeclared(found []relations.Finding, res *slice.Result) []relations.Finding {
 	tables := map[*schema.Table]slice.TableRows{}
 	for _, t := range res.Tables {
@@ -134,6 +134,31 @@ func undeclared(found []relations.Finding, res *slice.Result) []relations.Findin
 	return out
 }
 
+// lost returns the columns of collected rows that look like links, but no table is
+// known for them. Without a value nothing is missing.
+func lost(found []relations.Finding, res *slice.Result) []relations.Finding {
+	return slices.DeleteFunc(slices.Clone(found), func(f relations.Finding) bool {
+		return !f.Lost() || !slices.ContainsFunc(res.Tables, func(t slice.TableRows) bool {
+			return t.Table == f.Child && slices.ContainsFunc(t.Rows, func(r schema.Row) bool {
+				v := r[f.Cols[0]]
+				return v.Valid && v.Data != "" && v.Data != "0" // Many apps store these for "none".
+			})
+		})
+	})
+}
+
+// lostText names the columns, all of them or only the first ones.
+func lostText(found []relations.Finding, all bool) string {
+	var names []string
+	for _, f := range found {
+		names = append(names, schema.ColumnRef{Table: f.Child, Col: f.Cols[0]}.String())
+	}
+	if more := len(names) - shownGuesses; more > 0 && !all {
+		names = append(names[:shownGuesses], fmt.Sprintf("and %d more", more))
+	}
+	return looksLike(len(found)) + ", but no table fits: " + strings.Join(names, ", ")
+}
+
 // warnUndeclared tells the user that the slice may be incomplete. With strict it
 // returns an error instead of only a warning.
 func warnUndeclared(ctx context.Context, snap *source.Snapshot, sc *schema.Schema, rel relations.Config, res *slice.Result, strict bool, advice string, v *view) error {
@@ -142,10 +167,32 @@ func warnUndeclared(ctx context.Context, snap *source.Snapshot, sc *schema.Schem
 		return err
 	}
 	warnShared(shared(sc, rel, res, found), v)
-	open := undeclared(found, res)
-	if len(open) == 0 {
-		return nil
+	open, missing := undeclared(found, res), lost(found, res)
+	if len(missing) > 0 {
+		text := lostText(missing, v.verbose) + ". Their rows are not here."
+		short := text
+		if len(missing) > shownGuesses && !v.verbose {
+			short += " --verbose lists them."
+		}
+		v.warn("warning: "+text+` "ignore" in the relations silences a column.`, short)
 	}
+	if len(open) > 0 {
+		warnOpen(open, advice, v)
+	}
+	if strict && len(open)+len(missing) > 0 {
+		var parts []string
+		if len(open) > 0 {
+			parts = append(parts, fmt.Sprintf("%d possible relation(s) of this slice are neither declared nor ignored", len(open)))
+		}
+		if len(missing) > 0 {
+			parts = append(parts, fmt.Sprintf("%d column(s) look like links without a table", len(missing)))
+		}
+		return errors.New("--strict-relations: " + strings.Join(parts, ", and ") + ", nothing was exported")
+	}
+	return nil
+}
+
+func warnOpen(open []relations.Finding, advice string, v *view) {
 	shown := shownGuesses
 	if v.ui != nil && v.verbose {
 		shown = len(open)
@@ -162,18 +209,17 @@ func warnUndeclared(ctx context.Context, snap *source.Snapshot, sc *schema.Schem
 			logf(v.stderr, "%s", line)
 		}
 	} else {
-		v.warn("", fmt.Sprintf("Maybe incomplete: %s to other tables, but nothing declares them, so their rows are not here. "+
-			"--verbose lists them.", looksLike(len(open))))
+		text := " to other tables, but nothing declares them, so their rows are not here. --verbose lists them."
+		if len(open) == 1 {
+			text = " to another table, but nothing declares it, so its rows are not here. --verbose shows it."
+		}
+		v.warn("", "Maybe incomplete: "+looksLike(len(open))+text)
 		if v.verbose {
 			for _, line := range lines[1:] {
 				v.note(strings.TrimSpace(line))
 			}
 		}
 	}
-	if strict {
-		return fmt.Errorf("--strict-relations: %d possible relation(s) of this slice are neither declared nor ignored, nothing was exported", len(open))
-	}
-	return nil
 }
 
 func looksLike(n int) string {
@@ -212,7 +258,7 @@ func runSuggest(ctx context.Context, cfg settings, env Env) error {
 	}{
 		{"In the draft below. These are guesses, check each one:", []relations.Status{relations.Clear, relations.Likely}},
 		{"Not in the draft, you have to decide. Declare or ignore each one:", []relations.Status{relations.Doubtful, relations.Ambiguous, relations.Unknown}},
-		{"No table fits. Many of these are ids of other systems. No export warns about them:", []relations.Status{relations.NoTarget}},
+		{"No table fits. An export warns if a copied row has a value there, except for ids of other systems:", []relations.Status{relations.NoTarget}},
 	} {
 		lines := describeFindings(found, group.in)
 		if len(lines) == 0 {

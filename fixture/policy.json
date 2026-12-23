@@ -120,11 +120,11 @@
     "users": {
       "api_token": "hash",
       "created_at": {"action": "date_shift", "max_days": 30},
-      "date_of_birth": {"action": "date_shift", "max_days": 180},
+      "date_of_birth": "null",
       "default_address_id": "keep",
       "email": "email",
       "id": "keep",
-      "last_ip": "hash",
+      "last_ip": "ip",
       "name": "person_name",
       "phone": "phone",
       "support_notes": "redact"

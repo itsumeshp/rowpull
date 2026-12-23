@@ -57,6 +57,10 @@ func runSetup(ctx context.Context, cfg settings, env Env) error {
 			return err
 		}
 		cfg.showHeader(env)
+		births, err := offerBirths(ctx, cfg, env)
+		if err != nil {
+			return err
+		}
 		cfg.pol = cfg.project.Policy
 		p, asked, err := decide(ctx, cfg, env)
 		if err != nil {
@@ -68,14 +72,19 @@ func runSetup(ctx context.Context, cfg settings, env Env) error {
 			if err != nil {
 				return err
 			}
-			saved = "   " + count(n, "decision") + " changed"
-			if cfg.project.database != "" { // Nothing else was saved.
+			saved = "   " + count(n+births, "decision") + " changed"
+			if cfg.project.database != "" || births > 0 { // Nothing else was saved.
 				if err := cfg.saveProject(env); err != nil {
 					return err
 				}
 			}
 		}
 		env.UI.Print(nil, ui.Line{{Style: ui.Good, Text: "  ✓ SAVED   "}, {Style: ui.Accent, Text: name}, {Text: saved}}, nil)
+		if !asked && len(p.lost) > 0 { // The first screen shows it otherwise.
+			v := newView(env, cfg.verbose)
+			v.warn("", lostText(p.lost, false)+". Their rows are not copied.")
+			env.UI.Print(append(v.lines, nil)...)
+		}
 		if cfg.seed.Table != "" {
 			env.UI.PrintWhole(ui.Line{{Text: "  Next:  "}, {Style: ui.Accent, Text: cfg.exportCommand()}}, nil)
 		}
@@ -118,6 +127,7 @@ type gathered struct {
 	tables []string       // The tables to ask about.
 	proven []relations.Finding
 	unsure []relations.Finding
+	lost   []relations.Finding // Links of the record that lead to no known table.
 }
 
 // gather finds the tables and the relations to ask about. It closes the
@@ -164,6 +174,7 @@ func gather(ctx context.Context, cfg settings, env Env) (*gathered, error) {
 				return nil, err
 			}
 			g.tables = tableNames(res)
+			g.lost = lost(found, res)
 			found = undeclared(found, res)
 		}
 		g.unsure = nil
@@ -213,9 +224,87 @@ func reportSetup(cfg settings, env Env, g *gathered, added []policy.Added) error
 			return err
 		}
 	}
+	v := newView(env, false)
+	if len(g.lost) > 0 {
+		v.warn("warning: "+lostText(g.lost, false)+". Their rows are not copied.", "")
+	}
+	warnBirths(cfg.project.Policy.MovedBirths(g.sc), cfg, v)
 	logf(env.Stderr, "wrote %s. %d column name(s) are undecided and block exports, %d possible relation(s) were not added. "+
 		"Run '%s' in a terminal to decide, or edit the file.", shorten(env.Dir, cfg.project.path), len(questions), len(links), cfg.initCommand())
 	return nil
+}
+
+// warnBirths tells that dates of birth are only moved. An older version chose that.
+func warnBirths(moved []schema.ColumnRef, cfg settings, v *view) {
+	if len(moved) == 0 {
+		return
+	}
+	text := birthText(moved) + " All dates move by the same number of days now, so one known date gives the others away."
+	advice := " Use null or a fixed date."
+	if cfg.usesProject() || cfg.command == "setup" {
+		advice = " To change it, run in a terminal: " + settings{seed: cfg.seed}.initCommand()
+	}
+	v.warn("warning: "+text+advice, text+advice)
+}
+
+func birthText(moved []schema.ColumnRef) string {
+	const most = 3
+	var names []string
+	for _, ref := range moved[:min(most, len(moved))] {
+		names = append(names, ref.String())
+	}
+	if more := len(moved) - most; more > 0 {
+		names = append(names, fmt.Sprintf("and %d more", more))
+	}
+	if len(moved) == 1 {
+		return "A date of birth is moved, not hidden: " + names[0] + "."
+	}
+	return fmt.Sprintf("%d dates of birth are moved, not hidden: %s.", len(moved), strings.Join(names, ", "))
+}
+
+// offerBirths asks whether dates of birth that are only moved should be hidden. The
+// answer is stored together with the others. It returns the number of changed columns.
+func offerBirths(ctx context.Context, cfg settings, env Env) (int, error) {
+	if cfg.project.disk == nil {
+		return 0, nil
+	}
+	done := env.UI.Busy("Reading the tables")
+	snap, sc, _, err := connect(ctx, cfg)
+	if err != nil {
+		done()
+		return 0, err
+	}
+	pol := cfg.project.Policy
+	changed := pol.Clone()
+	moved := pol.MovedBirths(sc)
+	changed.HideBirths(sc, moved)
+	left := changed.MovedBirths(sc)
+	moved = slices.DeleteFunc(moved, func(r schema.ColumnRef) bool { return slices.Contains(left, r) })
+	var problems []string
+	if len(moved) > 0 {
+		problems, err = worse(ctx, snap, sc, pol, changed)
+	}
+	_ = snap.Close() // Read-only, nothing can be lost. No transaction waits for the answer.
+	done()
+	if err != nil || len(moved) == 0 || len(problems) > 0 {
+		return 0, err
+	}
+	v := newView(env, false)
+	v.warn("", birthText(moved)+" All dates move by the same number of days now, so one known date gives the others away.")
+	v.flush()
+	env.UI.Print(nil)
+	it, become := "it", "It becomes"
+	if len(moved) > 1 {
+		it, become = "them", "They become"
+	}
+	at, err := env.UI.Ask(ctx, ui.Menu{Question: "Hide " + it + " completely?", Options: []ui.Option{
+		{Label: "Yes, hide " + it + " (recommended)", About: become + " empty, or 2000-01-01 where a column needs a value. Saved with the rest."},
+		{Label: "No, leave " + it + " as before", About: "Every export will warn about it."}}})
+	if err != nil || at != 0 {
+		return 0, err
+	}
+	cfg.project.Policy = changed
+	return len(moved), nil
 }
 
 func seedKey(sc *schema.Schema, s seed.Seed) (*schema.Table, []schema.Value, error) {

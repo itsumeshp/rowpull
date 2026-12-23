@@ -8,6 +8,8 @@
     calls itself  SERVER
     data          37 rows, 35 columns hidden
 
+  ! Maybe incomplete: 1 column looks like a link to another table, but nothing declares it, so its rows are not here.
+    --verbose shows it.
     Check the name. A tunnel can make a remote server look local, and rowpull cannot see that.
     Hidden is not anonymous. Visible columns are real and can still identify people.
 

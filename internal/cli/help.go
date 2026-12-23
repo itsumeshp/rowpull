@@ -69,7 +69,8 @@ Seed:
   orders                            pick from the highest ids, on a terminal only
   order_items:order_id=1,line_no=2  composite key: name every key column, any order
                                     write a comma in a value as \, and a backslash as \\
-  files:0xCAFE                      binary key, given as hex
+  files:0xCAFE                      binary key, given as hex. A UUID in BINARY(16) is
+                                    0x and its 32 digits without dashes
 
 What is collected:
   Parents   Rows that a collected row references. Always followed, no limit.
@@ -90,7 +91,8 @@ Flags of an export:
   --depth int          Levels of children to follow, 0 for none (default 2)
   --max-children int   Most children per relation for each parent row (default 100)
   --strict-relations   Fail instead of warn when a column of the slice, or a column
-                       that seems to refer to it, looks like an undeclared relation
+                       that seems to refer to it, looks like an undeclared relation.
+                       Also when no table fits a column such as batch_id
   --load               Load into the local database in ROWPULL_LOCAL_DSN
   --existing string    With --load, for rows whose key is there already:
                        skip keeps the local row, replace overwrites it
@@ -126,7 +128,7 @@ parents, up to the root of the git repository.
       "users": {
         "id": "keep",
         "email": "email",
-        "born_on": {"action": "date_shift", "max_days": 90},
+        "last_seen_at": {"action": "date_shift", "max_days": 90},
         "country": {"action": "fixed", "value": "XX"},
         "notes": "review"
       }
@@ -154,8 +156,12 @@ Decisions:
   person_name     two invented words
   phone           +999 and digits, a country code that nobody has
   street_address  a number and an invented street
-  redact          [redacted], {} for JSON, no bytes for BLOB
-  hash            opaque text, number or bytes that fit the column
+  redact          [redacted], {} for JSON, no bytes for BLOB and BINARY
+  hash            opaque text, number or bytes that fit the column. BINARY and
+                  VARBINARY keep their length.
+  ip              an IP address that nobody has: IPv4 from 240.0.0.0/4, IPv6 from
+                  2001:db8::/32. For text of 15 or more characters, and for 4 or
+                  16 bytes. What is no address becomes an IPv4 address.
   uuid            a valid UUID (version 4), for text of 32 or more characters and
                   for 16 bytes. Dashes and upper case stay as in the original.
                   Any other non-empty value also becomes a UUID, so a broken
@@ -163,12 +169,24 @@ Decisions:
                   the result is opaque text and not a valid ULID.
   null            NULL
   fixed           the given value (binary as 0x...)
-  date_shift      moved by 1 to max_days days, the time of day as well. Each date
-                  moves by its own distance, so the order of dates is not kept.
+  date_shift      moved by 1 to max_days whole days (180 if not given). All dates
+                  with the same max_days move by the same number of days in the
+                  same direction, so their order and the time between them stay
+                  right. The price: the time of day is real, and who knows one real
+                  date can work out all others. Not for dates of birth: use null
+                  or fixed. A date at the end of what its type can hold stops
+                  there, and 0000-00-00 stays.
 
   Equal values get equal masks within one run. NULL and empty text stay as they
   are. Columns tied together by keys or by the relations file need the same
-  decision: keep, hash, uuid, email or phone. 'rowpull init' never changes an existing entry.
+  decision: keep, hash, uuid, ip, email or phone. 'rowpull init' never changes an existing entry.
+
+  If two masks are equal by chance in a unique column, the export stops and names the
+  index. Run it again for new values, or use another mask.
+
+  Kept without a question: a currency code of up to 3 letters, and names and codes in
+  tables called countries, currencies, languages, timezones or locales, unless such a
+  table also has a column about people.
 
   "columns" is optional. It holds rules: one decision for a column name in every
   table that is listed under "tables".
@@ -181,7 +199,9 @@ Decisions:
   'rowpull init' writes one review rule for a name that is undecided in several
   tables. 'policy check' prints how many columns each rule covers.
 
-For CI: 'rowpull policy check' fails while a column is undecided.
+For CI: 'rowpull policy check' fails while a column is undecided. It only warns about
+dates of birth with date_shift, which older versions chose. 'rowpull init' on a terminal
+offers to change them.
 `
 
 const helpSafety = `Leftover check: before anything is written, rowpull searches all values of the
@@ -206,8 +226,9 @@ ROWPULL_MASK_KEY  Optional secret of at least 32 bytes. It makes masks equal
                   across runs. Without it every run uses a new random key.
                   Whoever has the key can test guesses against the masks.
 
-Masked output is pseudonymised, not anonymous: kept columns, dates and the links
-between rows can still identify people.
+Masked output is pseudonymised, not anonymous: kept columns and the links
+between rows can still identify people. So can hidden dates: they all move by the
+same number of days, and the time of day is real. One known date gives the others away.
 
 --load:
   It writes only to 127.0.0.1, ::1, localhost or a local socket.
@@ -266,7 +287,10 @@ rowpull.json, or in a separate file for --relations, which replaces them:
 
   An export warns about columns that look like relations, such as user_id or
   created_by, but are neither declared nor ignored. It is a guess from names and
-  is never followed. "ignore" marks columns that were reviewed and are no
+  is never followed. It also warns about a value in a column such as batch_id or
+  order_ref if no table fits, but not about ids of other systems, such as stripe_id.
+  Without a table of customers, customer_id is taken for a link to users, and shown
+  as a guess. "ignore" marks columns that were reviewed and are no
   relations. Tables that share only a phone, an email or a username are mentioned
   too, and an entry under "foreign_keys" makes rowpull follow them.
   To get a draft of a separate file, then edit it:

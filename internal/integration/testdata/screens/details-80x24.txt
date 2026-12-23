@@ -21,4 +21,4 @@
   App settings, if you choose to keep them
   Chosen by name and type. Their values were not looked at.
 
-  1 to 20 of 71 · ↑↓ scroll · Esc back
+  1 to 20 of 71 · ↑↓ scroll · q, Enter or Esc back

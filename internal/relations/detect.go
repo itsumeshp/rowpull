@@ -47,6 +47,9 @@ type Finding struct {
 	// Unmapped lists type values without a table that are safe to print.
 	Unmapped []string
 	Note     string
+	// Quiet is set when there is no table because there cannot be one, such as for
+	// the id of another system.
+	Quiet bool
 	// Found and Checked count the sampled values, see Weigh.
 	Found, Checked int
 }
@@ -55,9 +58,11 @@ type Finding struct {
 // refute a guess that the name makes already: small numbers exist in most tables.
 func (f Finding) Proven() bool { return f.Checked > 0 && f.Found == f.Checked }
 
-// Undeclared reports whether the finding should be declared or ignored. Columns
-// without any possible table are not worth a warning.
+// Undeclared reports whether the finding names a table that could be followed.
 func (f Finding) Undeclared() bool { return f.Status != NoTarget }
+
+// Lost reports whether the column looks like a link, but no table is known for it.
+func (f Finding) Lost() bool { return f.Status == NoTarget && !f.Quiet }
 
 // String describes the finding without any row value except type names.
 func (f Finding) String() string {
@@ -147,10 +152,14 @@ func typedKey(t *schema.Table) (Target, bool) {
 
 var (
 	// userRoles are names for a user in another role.
-	userRoles = strings.Fields("owner author creator editor assignee reviewer approver actor moderator uploader")
+	userRoles = strings.Fields("owner author creator editor assignee reviewer approver actor causer moderator uploader")
+	// otherPeople are words for a person besides schema.IsPerson. They are only used for ids.
+	otherPeople = strings.Fields("buyer seller payer payee sender receiver requester")
 	// providers start the names of ids that another system gave out.
 	providers = strings.Fields("external stripe paypal razorpay paddle braintree google facebook twitter github gitlab linkedin apple " +
 		"microsoft slack remote provider third foreign vendor")
+	// noLinks come before "id" in numbers of a person or a login, not of a row.
+	noLinks = strings.Fields("national tax vat government mac email login")
 	idWords = []string{"id", "uuid", "guid", "ulid"}
 	// actions are what a person does to a row. Only after one of them does "by" name
 	// a person: order_by, sort_by and group_by are settings. The data cannot tell
@@ -173,17 +182,29 @@ func (d *detector) column(t *schema.Table, col int, done map[schema.ColumnRef]bo
 	f := Finding{Child: t, Cols: []int{col}, Status: NoTarget}
 	last := words[len(words)-1]
 	if last == "by" && slices.Contains(actions, words[len(words)-2]) || last == "to" && words[len(words)-2] == "assigned" {
-		return d.users(f), true
+		f = d.users(f)
+		f.Quiet = f.Status == NoTarget && t.Columns[col].Kind == schema.KindString // Most likely a name.
+		return f, true
+	}
+	subject := words[:len(words)-1]
+	// It names its own table, such as wp_posts.post_id.
+	ownName := strings.HasSuffix(schema.NameKey(schema.Words(t.Name)), schema.NameKey(subject))
+	external := slices.ContainsFunc(subject, func(w string) bool { return slices.Contains(providers, w) })
+	if last == "ref" {
+		if external {
+			f.Note, f.Quiet = "named like the id of another system", true
+			return f, true
+		}
+		return d.reference(f, subject), !ownName
 	}
 	if !slices.Contains(idWords, last) {
 		return Finding{}, false
 	}
-	subject := words[:len(words)-1]
-	if len(t.Key) == 1 && t.Key[0] == col && schema.NameKey(subject) == schema.NameKey(schema.Words(t.Name)) {
+	if ownKey(t, col) && schema.NameKey(subject) == schema.NameKey(schema.Words(t.Name)) {
 		return Finding{}, false // The key of the table itself, such as posts.post_id.
 	}
 	if slices.Contains(providers, subject[0]) {
-		f.Note = "named like the id of another system"
+		f.Note, f.Quiet = "named like the id of another system", true
 		return f, true
 	}
 	if typ, ok := typeColumn(t, subject); ok && !done[schema.ColumnRef{Table: t, Col: typ}] {
@@ -218,26 +239,76 @@ func (d *detector) column(t *schema.Table, col int, done map[schema.ColumnRef]bo
 				f.Status = Ambiguous
 			} else if exact && drop == 0 {
 				f.Status = Clear
-			} else if c := t.Columns[col]; narrow(c) && !narrow(f.Targets[0].Table.Columns[f.Targets[0].Cols[0]]) {
-				// Values up to 127 exist in every larger table, so they prove nothing.
-				f.Status, f.Note = Doubtful, "only a part of the name fits, and "+c.DataType+" is too small for that id"
+			} else {
+				f.doubtNarrow()
 			}
 			return f, true
 		}
 		if mismatch != "" {
-			f.Note = mismatch
+			f.Note, f.Quiet = mismatch, ownName // A tokens.token_id is no link to another row.
 			return f, true
 		}
 	}
+	person := subject[len(subject)-1]
 	switch {
+	case ownKey(t, col) && ownName:
+		return Finding{}, false
 	case len(subject) == 1 && subject[0] == "parent":
 		if target, ok := keyFor(t, last); ok && t.Columns[target.Cols[0]].Kind == t.Columns[col].Kind {
 			f.Status, f.Targets = Likely, []Target{target}
 		}
-	case slices.Contains(userRoles, subject[len(subject)-1]):
+	case slices.Contains(userRoles, person):
 		return d.users(f), true
+	case schema.IsPerson(person) || slices.Contains(otherPeople, person):
+		// Many apps keep all kinds of people in one table.
+		if f = d.users(f); f.Status == Clear {
+			f.Status, f.Note = Likely, "no table is named after "+person
+			f.doubtNarrow()
+		}
+		return f, true
+	}
+	switch {
+	case external:
+		f.Note, f.Quiet = "named like the id of another system", true
+	case ownName || slices.Contains(noLinks, person):
+		f.Note, f.Quiet = "names no other table", true
 	}
 	return f, true
+}
+
+// reference handles names such as order_ref. It can be a link or a number that people
+// see, so it is never clear.
+func (d *detector) reference(f Finding, subject []string) Finding {
+	f.Note = "it can be a link or a number that people see"
+	found, exact := d.tables(f.Child, subject)
+	if !exact {
+		return f
+	}
+	for _, t := range found {
+		if target, ok := keyFor(t, "id"); ok && t.Columns[target.Cols[0]].Kind == f.Child.Columns[f.Cols[0]].Kind {
+			f.Targets = append(f.Targets, target)
+		}
+	}
+	switch len(f.Targets) {
+	case 0:
+	case 1:
+		f.Status = Likely
+		f.doubtNarrow()
+	default:
+		f.Status = Ambiguous
+	}
+	return f
+}
+
+func ownKey(t *schema.Table, col int) bool { return len(t.Key) == 1 && t.Key[0] == col }
+
+// doubtNarrow lowers a likely guess for a small number type. Values up to 127 exist
+// in every larger table, so they prove nothing.
+func (f *Finding) doubtNarrow() {
+	c := f.Child.Columns[f.Cols[0]]
+	if narrow(c) && !narrow(f.Targets[0].Table.Columns[f.Targets[0].Cols[0]]) {
+		f.Status, f.Note = Doubtful, "only a part of the name fits, and "+c.DataType+" is too small for that id"
+	}
 }
 
 // narrow reports whether a column holds only small numbers.

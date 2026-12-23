@@ -1,0 +1,13 @@
+
+  ROWPULL   shop → invoices 1
+
+  ! 2 dates of birth are moved, not hidden: users.dob, users.birthday. All dates move by the same number of days now,
+    so one known date gives the others away.
+
+  ❯ Yes, hide them (recommended)
+
+  ✓ SAVED   rowpull.json   2 decisions changed
+
+  ! 2 columns look like links, but no table fits: invoices.order_ref, invoices.batch_id. Their rows are not copied.
+
+  Next:  rowpull invoices:1

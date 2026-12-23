@@ -161,7 +161,10 @@ func MaskFor(s *schema.Schema, refs []schema.ColumnRef) (mask.Decision, bool) {
 		}
 	case strings.EqualFold(c.DataType, "set"):
 		tries = act(mask.Null)
-	case c.Kind == schema.KindString && (TopicFor(refs[0]) == Settings || topicOf(refs[0]) == "identifier"):
+	case topicOf(refs[0]) == "birth" && len(birthMasks(c)) > 0:
+		tries = birthMasks(c)
+	case c.Kind == schema.KindString && (TopicFor(refs[0]) == Settings || topicOf(refs[0]) == "identifier" || topicOf(refs[0]) == "ip"),
+		shortBinary(c):
 		tries = act(mask.Hash, mask.Redact)
 	case c.Kind == schema.KindString, c.Kind == schema.KindBinary, c.Kind == schema.KindJSON:
 		tries = act(mask.Redact, mask.Hash, mask.Null)
@@ -208,7 +211,10 @@ func (p *Policy) Answer(q Question, d mask.Decision) {
 // AnswerMask masks the columns of a question. If no mask fits all of them, each
 // gets its own. It returns the columns that no mask fits, which stay undecided.
 func (p *Policy) AnswerMask(s *schema.Schema, q Question) []schema.ColumnRef {
-	if d, ok := MaskFor(s, q.Refs); ok {
+	short := func(r schema.ColumnRef) bool { return shortBinary(r.Column()) }
+	// A BLOB is emptied and a short binary value is not, so they get no common mask.
+	mixed := slices.ContainsFunc(q.Refs, short) && slices.ContainsFunc(q.Refs, func(r schema.ColumnRef) bool { return !short(r) })
+	if d, ok := MaskFor(s, q.Refs); ok && (!mixed || s.Groups()[q.Refs[0]] != nil) {
 		p.Answer(q, d)
 		return nil
 	}

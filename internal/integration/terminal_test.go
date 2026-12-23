@@ -414,6 +414,31 @@ func TestTerminalScreens(t *testing.T) {
 	}
 }
 
+// Links without a table, and dates of birth from an older version.
+func TestTerminalBilling(t *testing.T) {
+	for _, size := range []struct{ columns, rows int }{{80, 24}, {120, 40}} {
+		t.Run(fmt.Sprintf("%dx%d", size.columns, size.rows), func(t *testing.T) {
+			shot := func(p *project, name, screen string) {
+				t.Helper()
+				p.snapshot(fmt.Sprintf("%s-%dx%d", name, size.columns, size.rows), screen)
+			}
+			p := newBilling(t)
+			r := p.terminal(size.columns, size.rows, "invoices:1")
+			shot(p, "missed-links", r.waitFor("Esc cancel"))
+			r.press(enter)
+			shot(p, "missed-links-done", r.end(0, "--load"))
+
+			p = movedBirths(t)
+			r = p.terminal(size.columns, size.rows, "init", "invoices:1")
+			shot(p, "birth-dates", r.waitFor("Esc cancel"))
+			r.press(enter)
+			r.waitFor("Your decisions so far")
+			r.press(enter)
+			shot(p, "birth-dates-saved", r.end(0, "Next:"))
+		})
+	}
+}
+
 func TestTerminalDatabase(t *testing.T) {
 	for _, size := range []struct{ columns, rows int }{{80, 24}, {120, 40}} {
 		t.Run(fmt.Sprintf("%dx%d", size.columns, size.rows), func(t *testing.T) {

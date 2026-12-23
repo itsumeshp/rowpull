@@ -28,7 +28,7 @@ var topicWhy = map[policy.Topic]string{
 	policy.Content:  "It can hold anything that people typed.",
 	policy.Files:    "A path or address can contain a name or a secret token.",
 	policy.Settings: "It can hold a coupon, a token or a name.",
-	policy.Times:    "A hidden date moves by up to 180 days, so the order of events is lost.",
+	policy.Times:    "A hidden date moves by up to 180 days, together with all others. The time of day stays.",
 	policy.Keys:     "Links join these columns, so they change together.",
 }
 

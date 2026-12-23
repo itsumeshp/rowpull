@@ -47,11 +47,16 @@ func highest(ctx context.Context, snap *source.Snapshot, sc *schema.Schema, pol 
 	return ids, "", nil
 }
 
-// findKey is a query with which somebody can look for a key.
+// findKey is a query with which somebody can look for a key. Bytes are shown as hex,
+// the way in which rowpull reads them.
 func findKey(t *schema.Table) string {
 	var names []string
-	for _, name := range t.ColumnNames(t.Key) {
-		names = append(names, schema.QuoteIdent(name))
+	for _, col := range t.Key {
+		name := schema.QuoteIdent(t.Columns[col].Name)
+		if t.Columns[col].Kind == schema.KindBinary {
+			name = "concat('0x', hex(" + name + ")) as " + name
+		}
+		names = append(names, name)
 	}
 	return "select " + strings.Join(names, ", ") + " from " + schema.QuoteIdent(t.Name) + " limit 10;"
 }
@@ -60,6 +65,17 @@ func findKey(t *schema.Table) string {
 func noRow(ctx context.Context, snap *source.Snapshot, sc *schema.Schema, cfg settings, t *schema.Table) error {
 	key := strings.Join(t.ColumnNames(t.Key), ", ")
 	s := &stop{what: "There is no such row in " + t.Name + ".", plain: fmt.Errorf("no row in %s has the given key (%s)", t.Name, key)}
+	if hex, ok := cfg.seed.AsHex(t); ok {
+		next := cfg
+		next.seed = hex
+		s.next = next.exportCommand()
+		if cfg.command == "setup" {
+			s.next = next.initCommand()
+		}
+		s.why = "The key is binary. Write it as hex with 0x in front, or it is read as text."
+		s.plain = fmt.Errorf("%w. The key is binary, so write it as hex with 0x in front: %s", s.plain, s.next)
+		return s
+	}
 	if !cfg.terminal {
 		return s
 	}

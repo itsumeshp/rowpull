@@ -102,7 +102,11 @@ func TestKeysThatAreNotListed(t *testing.T) {
 	for table, seed := range map[string]string{"vouchers": "x", "seats": "hall=1,seat=2", "devices": "0x00", "callers": "5", "badges": "5"} {
 		for _, args := range []string{table, table + ":" + seed} {
 			out := p.run(press(), args)
-			expect(t, out, cli.ExitFailure, "select `", "from `"+table+"` limit 10;")
+			query := "select `"
+			if table == "devices" {
+				query = "select concat('0x', hex(`id`)) as `id` "
+			}
+			expect(t, out, cli.ExitFailure, query, "from `"+table+"` limit 10;")
 			if strings.Contains(out.stderr, "7311") {
 				t.Errorf("%s shows a key:\n%s", args, out.stderr)
 			}

@@ -120,7 +120,8 @@ Your answers are saved in `rowpull.json`, so the next run does not ask again. Th
 
 - **Hidden is not anonymous.** Ids, visible columns and links between rows can still point to a person. Look at the file before you share it.
 - **It judges columns by their English names.** A phone number inside a column called `info` can be missed if you make that column visible.
-- **Some links are guesses.** MySQL does not know Laravel's `morphTo` relations or a plain `user_id` without a foreign key. rowpull looks for them, but it can miss some.
+- **Hidden dates can be worked out.** They all move by the same number of days, and the time of day is real. Somebody who knows one real date of the record can calculate the others.
+- **Some links are guesses.** MySQL does not know Laravel's `morphTo` relations or a plain `user_id` without a foreign key. rowpull looks for them, and warns if a column looks like a link but no table fits. It can still miss some.
 - **It can bring other people's rows,** for example somebody who commented on the order. They are masked in the same way.
 - **"Local" can be a tunnel.** `--load` writes only to a local address, but an SSH tunnel or a cloud proxy can lead from there to a real server. Read the server name before you say yes.
 - **Only MySQL 8.** MySQL 5.7 and MariaDB are not tested. The interactive screens have only been used on Linux.
@@ -136,7 +137,7 @@ No. It only reads the source, in one read-only transaction. Your server's query 
 <details>
 <summary><b>What do the choices mean?</b></summary>
 
-- **Hide everything unclear.** Ids, links, numbers, yes/no columns and fixed lists stay real, unless their name looks personal. Dates move by up to 180 days.
+- **Hide everything unclear.** Ids, links, numbers, yes/no columns and fixed lists stay real, unless their name looks personal. Dates move by up to 180 days, all by the same distance, so their order stays right. Birth dates become empty or `2000-01-01`.
 - **Hide personal data, keep app settings.** Also keeps short text such as `event_type` or `theme_color`, so the copy works better in your app. Press `d` to see the list first.
 - **The same with real dates.** Birth dates stay hidden.
 - **Choose columns myself.** A list with ticks. A tick means the real value is copied. Everything that does not look personal starts ticked, so read it. Space on a heading changes the whole group, Tab jumps to the next group, and typing searches by column or table. You see every real column before anything is saved.
@@ -195,6 +196,8 @@ Every column has a decision, and an undecided one (`review`) blocks the export:
 ```
 
 `columns` holds one decision for a name in all listed tables. The entry of a table wins. `rowpull help policy` lists all masks and rules.
+
+Was the file made with version 0.2.1 or older? Then birth dates may still be only moved. rowpull warns about it, and `rowpull init orders:48213` offers to hide them.
 </details>
 
 <details>
@@ -216,7 +219,7 @@ Add it to `rowpull.json`. This one is a Laravel polymorphic relation:
 }
 ```
 
-`ignore` is for columns that only look like a link. Tables that share just a phone number or an email are mentioned, but not followed. `rowpull help relations` explains how to add them.
+`ignore` is for columns that only look like a link, and stops the warning about them. Tables that share just a phone number or an email are mentioned, but not followed. `rowpull help relations` explains how to add them.
 </details>
 
 <details>
@@ -236,6 +239,7 @@ Yes. Without a terminal it never asks. It fails if a column is undecided or the 
 
 - The whole copy is held in memory.
 - Decimals inside JSON can change form, for example `1.10` to `1.1`.
+- A date at the very end of what MySQL can store stops there when it moves, so two such dates can become equal.
 - Fake values differ in each run, unless you set `ROWPULL_MASK_KEY`. With a key, they can still change after a MySQL upgrade.
 </details>
 

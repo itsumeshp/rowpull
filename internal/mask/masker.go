@@ -1,6 +1,7 @@
 package mask
 
 import (
+	"cmp"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -94,6 +96,9 @@ func (m *Masker) value(d Decision, c schema.Column, l limits, original schema.Va
 		return original, nil
 	}
 	isText := c.Kind == schema.KindString
+	if d.Action == IP && original.Data == "" {
+		return original, nil
+	}
 	if isText && d.Action != Fixed && d.Action != Null && (input == "" || original.Data == "") {
 		return schema.Text(""), nil
 	}
@@ -108,7 +113,7 @@ func (m *Masker) value(d Decision, c schema.Column, l limits, original schema.Va
 	case Redact:
 		out = redactedData(c)
 	case DateShift:
-		return schema.Text(shift(c, original.Data, d.MaxDays, sum)), nil
+		return schema.Text(shift(c, original.Data, m.shiftDays(d.MaxDays))), nil
 	case Hash:
 		switch c.Kind {
 		case schema.KindInt, schema.KindBit, schema.KindDecimal:
@@ -120,17 +125,24 @@ func (m *Masker) value(d Decision, c schema.Column, l limits, original schema.Va
 				out = strconv.FormatUint(max(number, 1), 10)
 			}
 		case schema.KindBinary:
-			out = string(sum[:min(l.length, 16)])
-			if c.DataType == "binary" {
-				// The full width, so that MySQL adds no padding of its own.
-				out = string(sum[:min(l.length, len(sum))])
-				out += strings.Repeat("\x00", l.length-len(out))
+			size := min(l.length, 16)
+			switch c.DataType {
+			case "binary": // The full width, so that MySQL adds no padding of its own.
+				size = l.length
+			case "varbinary": // As long as the original, but not so short that many are equal.
+				size = max(len(original.Data), min(l.length, 4))
+				if original.Data == "" {
+					size = 0
+				}
 			}
+			out = string(m.bytes(input, sum, size))
 		default:
 			out = letters(sum, min(l.length, 26))
 		}
 	case UUID:
 		out = uuidData(c, l, original.Data, sum)
+	case IP:
+		out = ipData(c, l, original.Data, sum)
 	case Email:
 		out = "u" + letters(sum, min(l.length-len(emailDomain)-1, 16)) + emailDomain
 	case Phone:
@@ -151,6 +163,15 @@ func (m *Masker) value(d Decision, c schema.Column, l limits, original schema.Va
 		return schema.Value{}, errors.New("a masked value is too long for the column")
 	}
 	return schema.Text(out), nil
+}
+
+// bytes returns the hash of an input in any size. The first ones are sum.
+func (m *Masker) bytes(input string, sum []byte, size int) []byte {
+	out := sum
+	for n := 1; len(out) < size; n++ {
+		out = append(out, m.digest(Hash, strconv.Itoa(n)+"\x00"+input)...)
+	}
+	return out[:size]
 }
 
 func letters(sum []byte, n int) string {
@@ -193,55 +214,67 @@ func fixedData(c schema.Column, value string) string {
 	return value
 }
 
-// shift moves a date by 1 to days days in either direction. Each distinct date
-// moves by its own distance: one common distance would reveal every date as soon
-// as a single real one is known. The price is that the order of dates changes.
-// The time of day moves too, because an exact time finds the original row again.
-func shift(c schema.Column, original string, days int, sum []byte) string {
-	const zero = "0000-00-00"
-	layout := time.DateOnly
-	if c.DataType != "date" {
-		layout = "2006-01-02 15:04:05"
-	}
-	at, err := time.Parse(layout, original) // Accepts a fraction as well.
-	if err != nil {
-		// A zero date, or an impossible one such as 2023-01-00. The latter still
-		// holds real data, so both become the zero date.
-		if c.DataType == "date" {
-			return zero
-		}
-		return zero + " 00:00:00"
-	}
-	const day = 24 * 60 * 60
-	number := binary.BigEndian.Uint64(sum)
-	move := time.Duration(number%uint64(days)+1) * day * time.Second
-	if c.DataType != "date" {
-		move = time.Duration(number%(uint64(days-1)*day+1)+day) * time.Second
-	}
+// shiftDays is the distance of all dates with the same max_days: 1 to days whole days,
+// in one direction. It comes from the key alone, so the order of dates and the time
+// between them stay right in all tables. The price is that one known date gives away
+// the others.
+func (m *Masker) shiftDays(days int) int {
+	sum := m.digest(DateShift, strconv.Itoa(days))
+	n := int(binary.BigEndian.Uint64(sum)%uint64(days)) + 1
 	if sum[8]&1 == 1 {
-		move = -move
+		return -n
 	}
-	moved := at.Add(move)
-	if !inRange(c, moved) {
-		moved = at.Add(-move)
+	return n
+}
+
+var dateText = regexp.MustCompile(`^(\d{4})-(\d\d)-(\d\d)(?: (\d\d:\d\d:\d\d)(\.\d+)?)?$`)
+
+// shift moves a date by whole days. The time of day stays. A date that would leave the
+// range of its type stops at the limit, so two of them can become equal, but none
+// overtakes another.
+func shift(c schema.Column, original string, days int) string {
+	layout, zero := time.DateTime, "0000-00-00 00:00:00"
+	if c.DataType == "date" {
+		layout, zero = time.DateOnly, "0000-00-00"
 	}
-	out := moved.Format(layout)
-	// Replace the fraction by one of the same length, unless it is all zeros.
-	if _, fraction, found := strings.Cut(original, "."); found {
-		if strings.Trim(fraction, "0") != "" {
-			digits := fmt.Sprintf("%020d", binary.BigEndian.Uint64(sum[16:]))
-			fraction = digits[len(digits)-len(fraction):]
-		}
-		out += "." + fraction
+	part := dateText.FindStringSubmatch(original)
+	if part == nil || part[1]+part[2]+part[3] == "00000000" {
+		return zero // A zero date says nothing, so it stays one.
 	}
-	return out
+	number := func(s string) int { n, _ := strconv.Atoi(s); return n }
+	// Dates such as 2023-01-00 and 2023-02-31 can exist with some settings of MySQL.
+	// They count as the nearest real day.
+	year, month, day := number(part[1]), min(max(number(part[2]), 1), 12), max(number(part[3]), 1)
+	day = min(day, time.Date(year, time.Month(month)+1, 0, 0, 0, 0, 0, time.UTC).Day())
+	clock, err := time.Parse(time.TimeOnly, cmp.Or(part[4], "00:00:00"))
+	if err != nil {
+		return zero
+	}
+	at := time.Date(year, time.Month(month), day, clock.Hour(), clock.Minute(), clock.Second(), 0, time.UTC).AddDate(0, 0, days)
+	fraction := part[5]
+	if low, high := dateRange(c); at.Before(low) {
+		at, fraction = low, strings.Repeat("0", max(0, len(fraction)-1))
+	} else if at.After(high) {
+		at, fraction = high, strings.Repeat("9", max(0, len(fraction)-1))
+	}
+	if fraction != "" {
+		fraction = "." + strings.TrimPrefix(fraction, ".")
+	}
+	return at.Format(layout) + fraction
+}
+
+// dateRange returns the first and the last second that a type can hold.
+func dateRange(c schema.Column) (low, high time.Time) {
+	switch c.DataType {
+	case "timestamp":
+		return time.Date(1970, 1, 1, 0, 0, 1, 0, time.UTC), time.Date(2038, 1, 19, 3, 14, 7, 0, time.UTC)
+	case "date":
+		return time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+	}
+	return time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 }
 
 func inRange(c schema.Column, at time.Time) bool {
-	if c.DataType == "timestamp" {
-		low := time.Date(1970, 1, 1, 0, 0, 1, 0, time.UTC)
-		high := time.Date(2038, 1, 19, 3, 14, 8, 0, time.UTC)
-		return !at.Before(low) && at.Before(high)
-	}
-	return at.Year() >= 1 && at.Year() <= 9999
+	low, high := dateRange(c)
+	return !at.Before(low) && !at.After(high)
 }

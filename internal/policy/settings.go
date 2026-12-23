@@ -23,8 +23,9 @@ var (
 	ownNames = strings.Fields("option setting config field menu module feature permission role status type template theme plan unit currency language")
 )
 
-// limitedSetting recognises settings whose type cannot hold personal data: a yes
-// or no about something, and the number of a position. Both name and type must fit.
+// limitedSetting recognises settings that cannot hold personal data: a yes or no about
+// something, the number of a position, the code of a currency, and the names in a table
+// such as countries. Both name and type must fit.
 func limitedSetting(ref schema.ColumnRef) bool {
 	c := ref.Column()
 	words := schema.Words(c.Name)
@@ -32,15 +33,42 @@ func limitedSetting(ref schema.ColumnRef) bool {
 		return false
 	}
 	last := words[len(words)-1]
+	if name := strings.Join(words, " "); shortText(c) && c.Length <= 3 && (name == "currency" || name == "currency code") {
+		return true
+	}
+	if (last == "code" || last == "iso" || c.Name == "name") && (shortText(c) || c.Kind == schema.KindInt) && referenceTable(ref.Table) {
+		return true
+	}
 	if c.Boolean && flagName(words) {
 		// Whether a phone is verified tells no phone. Whether somebody has a passport
 		// or a disability is personal in itself.
-		return !mentions(words, "unsure", "birth", "identifier")
+		return !mentions(words, "unsure", "birth", "ip", "identifier")
 	}
 	if c.Kind != schema.KindInt || len(words) < 2 || !slices.Contains([]string{"no", "num", "number"}, last) {
 		return false
 	}
 	return !slices.ContainsFunc(words[:len(words)-1], func(w string) bool { return !slices.Contains(orderWords, w) })
+}
+
+func shortText(c schema.Column) bool {
+	const longest = 255
+	return c.Kind == schema.KindString && slices.Contains([]string{"char", "varchar", "tinytext"}, strings.ToLower(c.DataType)) && c.Length <= longest
+}
+
+// referenceTables hold the same rows in every application.
+var referenceTables = strings.Fields("country countries currency currencies language languages timezone timezones locale locales")
+
+// referenceTable recognises such a table by its exact name. One that says something
+// about people, such as the languages that a user speaks, is left out.
+func referenceTable(t *schema.Table) bool {
+	return slices.Contains(referenceTables, strings.ToLower(t.Name)) && !slices.ContainsFunc(t.Columns, func(c schema.Column) bool {
+		words := schema.Words(c.Name)
+		if len(words) > 0 && words[len(words)-1] == "code" {
+			return slices.ContainsFunc(words, schema.IsPerson) // A phone_code is the one of the country.
+		}
+		return slices.ContainsFunc(words, schema.IsPerson) || mentions(words, "email", "phone", "birth", "ip", "identifier", "address") ||
+			mentions(words, "person") && strings.Join(words, " ") != "full name" // The long name of a country.
+	})
 }
 
 func flagName(words []string) bool {
@@ -70,8 +98,7 @@ func mentions(words []string, of ...string) bool {
 // hidden until a person decides to keep them.
 func TextSetting(ref schema.ColumnRef) bool {
 	c := ref.Column()
-	const longest = 255
-	if c.Enum != nil || !slices.Contains([]string{"char", "varchar", "tinytext"}, strings.ToLower(c.DataType)) || c.Length > longest ||
+	if c.Enum != nil || !shortText(c) ||
 		slices.Contains(ref.Table.Key, ref.Col) || topicOf(ref) != "" {
 		return false
 	}
@@ -150,7 +177,7 @@ func CareFor(refs []schema.ColumnRef, joined bool) Care {
 		if LooksPersonal(ref) || joined && keyTopicOf(ref) != "" || personalTable(ref.Table) && !limitedSetting(ref) || aboutPerson(ref) {
 			return LikelyPersonal
 		}
-		if joined || !TextSetting(ref) && !plainValue(ref) {
+		if joined || !TextSetting(ref) && !plainValue(ref) && !limitedSetting(ref) {
 			care = CheckFirst
 		}
 	}
@@ -167,12 +194,12 @@ func aboutPerson(ref schema.ColumnRef) bool {
 // peopleTable reports whether each row of a table is most likely a person.
 func peopleTable(t *schema.Table) bool {
 	words := schema.Words(t.Name)
-	if len(words) > 0 && slices.Contains(people, words[len(words)-1]) {
+	if len(words) > 0 && schema.IsPerson(words[len(words)-1]) {
 		return true
 	}
 	// Such as user_personal_data. The name alone is not enough: user_menus is no person.
 	return hasContact(t) && slices.ContainsFunc(words, func(w string) bool {
-		return slices.Contains(people, w) || w == "personal" || w == "profile" || w == "profiles"
+		return schema.IsPerson(w) || w == "personal" || w == "profile" || w == "profiles"
 	})
 }
 
@@ -197,7 +224,7 @@ func personalTable(t *schema.Table) bool {
 	for i, w := range words {
 		words[i] = schema.Singular(w)
 	}
-	return mentions(words, "unsure", "birth", "identifier", "secret")
+	return mentions(words, "unsure", "birth", "ip", "identifier", "secret")
 }
 
 // Listable reports whether the keys of a table may be shown to somebody who is
@@ -255,4 +282,38 @@ func (p *Policy) Change(s *schema.Schema, refs []schema.ColumnRef, visible bool)
 		left = append(left, p.AnswerMask(s, Question{Column: ref.Column().Name, Refs: []schema.ColumnRef{ref}})...)
 	}
 	return left
+}
+
+// MovedBirths lists dates of birth that are only moved. That was the default once. All
+// dates move together now, so it hides less than it seems to.
+func (p *Policy) MovedBirths(s *schema.Schema) []schema.ColumnRef {
+	resolved := p.resolve(s)
+	var out []schema.ColumnRef
+	for _, name := range s.TableNames() {
+		for i := range s.Tables[name].Columns {
+			ref := schema.ColumnRef{Table: s.Tables[name], Col: i}
+			if o := resolved[ref]; o.decided && o.decision.Action == mask.DateShift && topicOf(ref) == "birth" {
+				out = append(out, ref)
+			}
+		}
+	}
+	return out
+}
+
+// HideBirths gives these columns the mask that a new policy would have. A rule changes
+// as a whole. What no other mask fits stays as it is.
+func (p *Policy) HideBirths(s *schema.Schema, refs []schema.ColumnRef) {
+	byRule := map[string][]schema.ColumnRef{}
+	resolved := p.resolve(s)
+	for _, ref := range refs {
+		name := ref.Column().Name
+		if resolved[ref].rule {
+			byRule[name] = append(byRule[name], ref)
+			continue
+		}
+		p.AnswerMask(s, Question{Column: name, Refs: []schema.ColumnRef{ref}})
+	}
+	for _, name := range sortedKeys(byRule) {
+		p.AnswerMask(s, Question{Column: name, Refs: byRule[name], Rule: true})
+	}
 }
