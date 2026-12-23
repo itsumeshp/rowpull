@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="rowpull: one row pulled out of a table, with its values hidden">
+  <rect width="256" height="256" rx="56" fill="#1e293b"/>
+  <g fill="#94a3b8">
+    <rect x="36" y="52" width="136" height="36" rx="10"/>
+    <rect x="36" y="168" width="136" height="36" rx="10"/>
+  </g>
+  <rect x="38" y="112" width="132" height="32" rx="9" fill="none" stroke="#64748b" stroke-width="4" stroke-dasharray="9 8"/>
+  <rect x="84" y="104" width="136" height="48" rx="13" fill="#2dd4bf"/>
+  <g fill="#0f172a">
+    <circle cx="120" cy="128" r="9"/>
+    <circle cx="152" cy="128" r="9"/>
+    <circle cx="184" cy="128" r="9"/>
+  </g>
+</svg>

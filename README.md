@@ -1,24 +1,84 @@
-# rowpull
+<p align="center">
+  <img src=".github/logo.svg" width="120" alt="rowpull logo: one row pulled out of a table, with its values hidden">
+</p>
 
-[![test](https://github.com/itsumeshp/rowpull/actions/workflows/test.yml/badge.svg)](https://github.com/itsumeshp/rowpull/actions/workflows/test.yml)
+<h1 align="center">rowpull</h1>
 
-Copy one MySQL row, and everything it needs, to your local database. Personal data is masked first.
+<p align="center">
+  <b>Copy one record from MySQL to your laptop, with everything it needs and with personal data hidden.</b>
+</p>
 
-```console
-$ rowpull orders:48213
+<p align="center">
+  <a href="https://github.com/itsumeshp/rowpull/actions/workflows/test.yml"><img src="https://github.com/itsumeshp/rowpull/actions/workflows/test.yml/badge.svg" alt="test"></a>
+</p>
 
-  ROWPULL   shop → orders 48213
+```bash
+rowpull orders:48213
+```
 
+## Why
+
+A customer says the total of order 48213 is wrong. On your laptop everything works, because that order is not there.
+
+You could:
+
+- **Copy the whole production database.** It is slow, and now real customer data is on your laptop.
+- **Copy the rows by hand.** The order, its items, the customer, the products, the payments. Miss one, and the page breaks.
+
+rowpull copies that order and the rows it needs. Nothing personal has to come with it.
+
+| | In production | In your copy |
+|---|---|---|
+| Order total | `120.43` | `120.43` |
+| Customer name | `Asha Example` | `Kiroru Bopelele` |
+| Email | `asha@example.test` | `upr3btmlqntx6c6bh@example.test` |
+| Phone | `+1 555 0100 501` | `+9996892999677` |
+
+The bug is still there. The customer is not. In this test shop with about 5,000 orders, the copy has 37 rows from 15 tables.
+
+## Install
+
+**Linux** (Intel or AMD):
+
+```bash
+curl -L https://github.com/itsumeshp/rowpull/releases/download/v0.2.1/rowpull_v0.2.1_linux_amd64.tar.gz | tar -xz rowpull
+mkdir -p ~/.local/bin && mv rowpull ~/.local/bin/
+```
+
+**macOS, Windows and Linux on ARM:** download the file from the [releases page](https://github.com/itsumeshp/rowpull/releases) and unpack it.
+
+**With Go 1.23.4 or newer:**
+
+```bash
+go install github.com/itsumeshp/rowpull/cmd/rowpull@latest
+```
+
+## Quick start
+
+**1. Say where the data is.** Use a database user that can only read.
+
+```bash
+export ROWPULL_DSN='reader:password@tcp(db.example.com:3306)/shop'
+```
+
+**2. Go to your project folder and copy a record.**
+
+```bash
+rowpull orders:48213     # table and id
+rowpull orders           # or pick from the latest ids
+```
+
+rowpull asks if this is the right database, shows what it found, and asks what to hide:
+
+```text
   ✓ Found 37 linked rows in 15 tables
+
     orders 1
     ├─ order_items 3
-    + 13 more tables
-    also follows 1 link that MySQL does not know
-
-  Personal and unclear data that will be hidden
-    users.name   →  Sigase Narupigi
-    users.email  →  u2twldtjr6fzw3q56@example.test
-    + 33 more columns
+    │  ├─ products 3 ── categories 4
+    │  └─ shipment_items 2, product_variants 2
+    ├─ payments 2 ── refunds 1
+    └─ order_events 4, comments 3, users 4, addresses 3, ...
 
   How do you want to continue?
   ❯ Hide everything unclear (safest)
@@ -28,76 +88,82 @@ $ rowpull orders:48213
     Cancel
 ```
 
-Press Enter, and `orders-48213.sql` is there. The first time in a project, rowpull also asks if this is the right database.
+Press Enter for the safest choice. You get `orders-48213.sql`.
 
-A customer reports a bug in order 48213. Your local data is fake, so you can't reproduce it. A full production dump is large and full of personal data. rowpull gives you that order with its customer, items, products and payments, and nothing else.
-
-> **Status: early.** Tested only on MySQL 8.4, with a made-up shop database and the schemas of two Laravel apps (Monica and BookStack). Read [Limits](#limits) before you point it at real data.
-
-## How it works
-
-1. **Collect.** Start at your row. Follow its children down to a limit, then follow every parent, so no reference is left broken.
-2. **Check.** Stop unless every column in those tables has a decision.
-3. **Mask.** Replace the columns you chose. Equal values get equal masks, so joins still work.
-4. **Write.** Produce one SQL file that loads into an empty copy of your schema.
-
-In the test shop, one order out of about 5,000 becomes 40 rows from 16 tables. The customer's 301 other orders stay behind.
-
-## Install
-
-Download a file for Linux, macOS or Windows from the [releases page](https://github.com/itsumeshp/rowpull/releases) and unpack it. `checksums.txt` lets you verify the download.
-
-Or build it with Go 1.23.4 or newer:
-
-```bash
-go install github.com/itsumeshp/rowpull/cmd/rowpull@latest
-```
-
-## Use it
-
-Connect with a user that can only read, and use a replica if you have one.
-
-```bash
-export ROWPULL_DSN='reader:password@tcp(db.example.com:3306)/shop'
-```
-
-**1. Export a record.**
-
-```bash
-rowpull orders:48213              # writes orders-48213.sql
-rowpull orders                    # lists the highest ids, and you pick one
-rowpull orders:48213 --dry-run    # only shows what would be copied and masked
-```
-
-The first time, rowpull asks if this is the right database for this project. Then it shows what it found and asks what to hide:
-
-- **Hide everything unclear.** The safest answer, and the one that Enter picks. Ids, links, numbers, yes/no columns and fixed lists (`ENUM`, `SET`) stay real unless their name looks personal. Hidden dates move by up to 180 days, so their order is lost.
-- **Hide personal data, keep app settings.** Also keeps short text that looks like a setting by its name, such as `event_type` or `theme_color`. Your app is more likely to work with the copy. Text can hold anything, so press `d` and read the list first.
-- **The same with real dates.** Dates such as `created_at` stay real too. Birth dates stay hidden.
-- **Choose columns myself.** A list with ticks. A ticked column is copied with its real value, an unticked one is hidden. App data and everything that does not look personal starts ticked, so look through "Check these". Personal data starts unticked, and each tick there needs a `y`. Space on a heading ticks or unticks its whole group, but never ticks personal data. Tab jumps to the next group. Type a table name to see only its columns, and the headings then act on those. Before anything is saved, you see every column that will be real.
-
-The answer goes into `rowpull.json`. It holds no data and no password, so commit it for your team. Later exports ask nothing. If a table has a new column, rowpull asks about that one.
-
-To change an earlier answer, run `rowpull init orders:48213`. It shows the same list with your saved decisions, and saves nothing before you have seen what changes.
-
-In a pipe or in CI, rowpull never asks. It refuses to export until every column is decided.
-
-**2. Load it into your local database.** The tables must exist, so run your migrations first.
+**3. Load it into your local database.** Run your migrations first, because the tables must exist.
 
 ```bash
 export ROWPULL_LOCAL_DSN='root:password@tcp(127.0.0.1:3306)/shop_local'
 rowpull orders:48213 --load
 ```
 
-`--load` accepts only a local port or socket, asks before it writes, and never deletes anything. If rows with the same key exist, you choose to keep or replace them.
+It shows where it will write and asks first. It never deletes a row.
 
-**A local port or socket can still lead to a remote server**, through an SSH tunnel, `kubectl port-forward` or a cloud database proxy. rowpull refuses the server your data comes from, but it cannot recognise any other remote server. Read the server name it prints before you answer. If your source is itself a MySQL on this machine, add `--allow-same-server`. Details are in `rowpull help safety`.
+**No database at hand?** With Go and Docker, clone this repository and run `make up` and `make demo`. It shows the whole story with a fake shop.
 
-To see all of this with fake data, run `make up` and `make demo`.
+## Everyday commands
 
-## Several projects
+| Command | What it does |
+|---|---|
+| `rowpull orders:48213` | Writes `orders-48213.sql` |
+| `rowpull orders` | Lists the latest ids, and you pick one |
+| `rowpull orders:48213 --load` | Puts the record into your local database |
+| `rowpull orders:48213 --dry-run` | Only shows what would be copied and hidden |
+| `rowpull init orders:48213` | Changes what is hidden |
+| `rowpull help` | Shows everything else |
 
-`ROWPULL_DSN` belongs to your terminal, and `rowpull.json` belongs to a folder. After `cd` to another project, the variable still leads to the first database. So give each project its own variables, by name, in its `rowpull.json`:
+Your answers are saved in `rowpull.json`, so the next run does not ask again. The file holds no data and no password. Commit it, and your team hides the same columns. Do not commit the `.sql` files.
+
+## Before you use it on real data
+
+> **This is an early version.** It is tested on MySQL 8.4 with a made-up shop, and with the schemas of two Laravel apps, Monica and BookStack.
+
+- **Hidden is not anonymous.** Ids, visible columns and links between rows can still point to a person. Look at the file before you share it.
+- **It judges columns by their English names.** A phone number inside a column called `info` can be missed if you make that column visible.
+- **Some links are guesses.** MySQL does not know Laravel's `morphTo` relations or a plain `user_id` without a foreign key. rowpull looks for them, but it can miss some.
+- **It can bring other people's rows,** for example somebody who commented on the order. They are masked in the same way.
+- **"Local" can be a tunnel.** `--load` writes only to a local address, but an SSH tunnel or a cloud proxy can lead from there to a real server. Read the server name before you say yes.
+- **Only MySQL 8.** MySQL 5.7 and MariaDB are not tested. The interactive screens have only been used on Linux.
+
+## Questions
+
+<details>
+<summary><b>Does it change my production database?</b></summary>
+
+No. It only reads the source, in one read-only transaction. Your server's query log can contain the id you typed and the keys that were used to find related rows. `rowpull help safety` lists exactly what the server sees.
+</details>
+
+<details>
+<summary><b>What do the choices mean?</b></summary>
+
+- **Hide everything unclear.** Ids, links, numbers, yes/no columns and fixed lists stay real, unless their name looks personal. Dates move by up to 180 days.
+- **Hide personal data, keep app settings.** Also keeps short text such as `event_type` or `theme_color`, so the copy works better in your app. Press `d` to see the list first.
+- **The same with real dates.** Birth dates stay hidden.
+- **Choose columns myself.** A list with ticks. A tick means the real value is copied. Everything that does not look personal starts ticked, so read it. Space on a heading changes the whole group, Tab jumps to the next group, and typing searches by column or table. You see every real column before anything is saved.
+</details>
+
+<details>
+<summary><b>I copied a record, but my app does not find it. Why?</b></summary>
+
+It may be marked as deleted. Laravel hides records whose `deleted_at` is set. rowpull warns you when that is the case.
+</details>
+
+<details>
+<summary><b>What happens if I load the same record again?</b></summary>
+
+You choose: keep your local rows and add only what is missing, or overwrite them. A row that was deleted in production stays in your local database.
+</details>
+
+<details>
+<summary><b>My source database is on my own machine. Why does --load refuse?</b></summary>
+
+To protect the source, rowpull does not write to the server it reads from. If both databases are on your machine, add `--allow-same-server`. The source database itself is always refused.
+</details>
+
+<details>
+<summary><b>How do I use it in several projects?</b></summary>
+
+`ROWPULL_DSN` belongs to your terminal, not to the folder. So give each project its own variable names in its `rowpull.json`:
 
 ```json
 "databases": ["shop", "shop_staging"],
@@ -105,17 +171,13 @@ To see all of this with fake data, run `make up` and `make demo`.
 "local_env": "SHOP_LOCAL_DSN"
 ```
 
-```bash
-export SHOP_DSN='reader:password@tcp(db.example.com:3306)/shop'
-```
+rowpull fills in `databases` itself. If you are connected to a database that is not in the list, it stops before it reads a row. Only the name is compared, so two servers with a database `shop` look the same.
+</details>
 
-rowpull writes `databases` itself. It holds only names, never a host, user or password. If you are connected to a database that is not in the list, rowpull stops before it reads a row. You can cancel, use it once, or add it to the list. In a pipe or in CI it fails, unless you pass `--allow-other-database`.
+<details>
+<summary><b>What does rowpull.json look like?</b></summary>
 
-Only the name is compared. Two servers that both have a database `shop` look the same. A `rowpull.json` from an older version has no list and works without this check. `rowpull init orders:48213` adds the name.
-
-## The policy
-
-`rowpull.json` gives every column a decision:
+Every column has a decision, and an undecided one (`review`) blocks the export:
 
 ```json
 {
@@ -132,26 +194,13 @@ Only the name is compared. Two servers that both have a database `shop` look the
 }
 ```
 
-- `review` means undecided, and it blocks the export.
-- `columns` holds one decision for a name in all listed tables. An entry of a table always wins.
-- A `keep` in `columns` skips columns that look sensitive or have another type. They need their own entry.
-- A new table is not covered. rowpull asks about it, or refuses to export when there is no terminal.
+`columns` holds one decision for a name in all listed tables. The entry of a table wins. `rowpull help policy` lists all masks and rules.
+</details>
 
-Run `rowpull policy check` in CI. It fails when the schema has a column without a decision.
+<details>
+<summary><b>How do I add a link that rowpull missed?</b></summary>
 
-Before it writes anything, rowpull searches the output for values that the policy masks somewhere else, for example a customer's email inside a kept JSON column. If it finds one, it names the column, exports nothing, and asks what to do. Mask that column too, or accept a harmless match for that column only:
-
-```json
-"slug": { "action": "keep", "allow_leftovers": true }
-```
-
-The check finds exact copies only. A name that is partial or spelled differently is missed, and single names, short values and dates are not searched. It does not replace your review.
-
-`rowpull help policy` lists all masks. `--policy FILE` uses a separate policy file instead.
-
-## Relations without a foreign key
-
-Laravel polymorphic relations and plain id columns are invisible to MySQL. Without them a slice can be incomplete. rowpull warns when it sees such columns, but it never follows a guess without your answer. The first export lists links that the data confirms (press `d`), and follows them after you continue. They are stored in `rowpull.json`:
+Add it to `rowpull.json`. This one is a Laravel polymorphic relation:
 
 ```json
 "relations": {
@@ -167,38 +216,45 @@ Laravel polymorphic relations and plain id columns are invisible to MySQL. Witho
 }
 ```
 
-`ignore` marks columns that you checked and that are no relations. Use `--strict-relations` to turn the warning into an error. A separate file still works with `--relations FILE`.
+`ignore` is for columns that only look like a link. Tables that share just a phone number or an email are mentioned, but not followed. `rowpull help relations` explains how to add them.
+</details>
 
-Some tables know a person only by a phone number, an email or a username. rowpull does not follow those, but it says that they exist. `--verbose` prints a `foreign_keys` entry that you can add to `rowpull.json` to copy them too. The value is masked the same way on both sides. If two people share the number, you get the rows of both.
+<details>
+<summary><b>It says a column shows a hidden value. What now?</b></summary>
 
-## Limits
+Before it writes, rowpull searches the copy for values that it hid somewhere else, for example a customer's email inside a visible note. If it finds one, it exports nothing and asks. Hide that column too, or allow it if the match is harmless. The search finds exact copies only, so it does not replace your own look.
+</details>
 
-- **Masked is not anonymous.** Kept columns, ids and links between rows can still identify people.
-- **`keep` means copied as it is.** An email typed inside a kept text column is exported, unless the same email is masked in another column of the slice.
-- **Suggestions are only a start.** They come from English column names. Review every line.
-- **Deleted records are copied too.** If `deleted_at` is set, rowpull warns you, because an app with soft deletes does not show the record.
-- **Relation warnings are guesses.** They come from column names, so some relations are missed. No warning does not prove that a slice is complete.
-- **MySQL 8 only.** MySQL 5.7 and MariaDB are untested and probably fail.
-- **Memory.** The whole slice is held in memory.
-- **Decimals inside JSON** can change form, for example `1.10` to `1.1`.
-- **The source server's query log** can contain the seed you type, key values used to find related rows, and a few kept values used in load checks. Other masked originals are not sent back. See "What the source server sees" in `rowpull help safety`.
-- **Stable masks can change after a MySQL upgrade.** This matters only if you set `ROWPULL_MASK_KEY` to get the same masks in every run.
+<details>
+<summary><b>Can I use it in CI or in a script?</b></summary>
+
+Yes. Without a terminal it never asks. It fails if a column is undecided or the database is not the expected one. `rowpull policy check` fails when your schema has a column without a decision.
+</details>
+
+<details>
+<summary><b>Are there other limits?</b></summary>
+
+- The whole copy is held in memory.
+- Decimals inside JSON can change form, for example `1.10` to `1.1`.
+- Fake values differ in each run, unless you set `ROWPULL_MASK_KEY`. With a key, they can still change after a MySQL upgrade.
+</details>
 
 ## Other tools
 
-- [Jailer](https://github.com/Wisser/Jailer) is mature, supports many databases and has a desktop app. Choose it if you need more control than rowpull gives.
+- [Jailer](https://github.com/Wisser/Jailer) is mature, supports many databases and has a desktop app. Choose it if you need more control.
 - [Greenmask](https://github.com/GreenmaskIO/greenmask) is a strong choice for PostgreSQL.
 
-rowpull aims to be the small one: one command, MySQL first, and no export until every column has a decision.
+rowpull aims to be the small one: one command, for MySQL, and hidden by default.
 
-## Develop
+## Help make it better
 
-Needs Go and Docker. All test data is fake.
+Did it miss a link, or show something personal? Please [open an issue](https://github.com/itsumeshp/rowpull/issues) with the column name and type. Never paste real data.
+
+To work on the code you need Go and Docker. All test data is fake.
 
 ```bash
 make up      # MySQL on 127.0.0.1:33306
 make test
-make demo    # the whole story, with fake data
 make down
 ```
 
