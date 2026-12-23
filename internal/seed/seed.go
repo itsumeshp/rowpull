@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"regexp"
 	"strings"
 
 	"github.com/itsumeshp/rowpull/internal/schema"
@@ -82,6 +83,47 @@ func (s Seed) Key(t *schema.Table) ([]schema.Value, error) {
 		return nil, fmt.Errorf("composite seed has a column that is not part of the key; %s", usage)
 	}
 	return key, nil
+}
+
+var dashedUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$`)
+
+// AsHex returns the seed with 0x in front of values of binary columns that are hex or
+// a UUID and have the right size. It is false when there is nothing to change.
+func (s Seed) AsHex(t *schema.Table) (Seed, bool) {
+	hexText := func(col int, text string) (string, bool) {
+		c := t.Columns[col]
+		if c.Kind != schema.KindBinary || strings.HasPrefix(text, "0x") {
+			return text, false
+		}
+		digits := strings.TrimPrefix(text, "0X")
+		if dashedUUID.MatchString(digits) {
+			digits = strings.ReplaceAll(digits, "-", "")
+		}
+		b, err := hex.DecodeString(digits)
+		if err != nil || len(b) == 0 || len(b) > c.Length || c.DataType == "binary" && len(b) != c.Length {
+			return text, false
+		}
+		return "0x" + digits, true
+	}
+	if len(t.Key) == 1 {
+		text, ok := hexText(t.Key[0], s.Raw)
+		return Seed{Table: t.Name, Raw: text}, ok
+	}
+	parts, err := splitEscaped(s.Raw)
+	if err != nil {
+		return s, false
+	}
+	changed := false
+	for i, part := range parts {
+		name, text, _ := strings.Cut(part, "=")
+		if col, ok := t.ColumnIndex(strings.TrimSpace(name)); ok {
+			if text, ok = hexText(col, text); ok {
+				part, changed = name+"="+text, true
+			}
+		}
+		parts[i] = strings.NewReplacer(`\`, `\\`, ",", `\,`).Replace(part)
+	}
+	return Seed{Table: t.Name, Raw: strings.Join(parts, ",")}, changed
 }
 
 func splitEscaped(raw string) ([]string, error) {

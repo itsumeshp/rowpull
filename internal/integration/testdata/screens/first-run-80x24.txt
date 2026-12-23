@@ -19,5 +19,5 @@
     Choose columns myself
     Cancel
 
-  Real: ids, links, numbers, yes/no and fixed lists. Hidden dates move.
+  Real: ids, links, numbers, yes/no and fixed lists. Dates move together.
   ↑↓ move · Enter select · d details · Esc cancel

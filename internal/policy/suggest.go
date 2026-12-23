@@ -174,7 +174,7 @@ func suggestGroup(before mask.Decisions, group []schema.ColumnRef) mask.Decision
 	case len(found) == 1:
 		d = found[0]
 	default:
-		emails := 0
+		emails, ips := 0, 0
 		for _, ref := range group {
 			switch keyTopicOf(ref) {
 			case "":
@@ -183,12 +183,18 @@ func suggestGroup(before mask.Decisions, group []schema.ColumnRef) mask.Decision
 			case "email":
 				emails++
 				d.Action = mask.Hash
+			case "ip":
+				ips++
+				d.Action = mask.Hash
 			default:
 				d.Action = mask.Hash
 			}
 		}
 		if emails == len(group) {
 			d.Action = mask.Email
+		}
+		if ip := (mask.Decision{Action: mask.IP}); ips == len(group) && Fits(group, ip) == nil {
+			d = ip
 		}
 	}
 	all := mask.Decisions{}
@@ -230,9 +236,18 @@ func suggest(ref schema.ColumnRef) mask.Decision {
 	case "address":
 		tries = []mask.Action{mask.StreetAddress, mask.Redact}
 	case "birth":
-		tries = []mask.Action{mask.DateShift}
+		for _, d := range birthMasks(c) {
+			if mask.Compatible(t, ref.Col, d) == nil {
+				return d
+			}
+		}
 	case "secret", "text":
 		tries = []mask.Action{mask.Redact, mask.Hash}
+		if shortBinary(c) {
+			tries = []mask.Action{mask.Hash, mask.Redact}
+		}
+	case "ip":
+		tries = []mask.Action{mask.IP, mask.Hash}
 	case "identifier":
 		tries = []mask.Action{mask.Hash}
 	case "uuid":
@@ -240,9 +255,6 @@ func suggest(ref schema.ColumnRef) mask.Decision {
 	}
 	for _, a := range tries {
 		d := mask.Decision{Action: a}
-		if a == mask.DateShift {
-			d.MaxDays = mask.DefaultShiftDays
-		}
 		if a == mask.Hash && !worthHashing(topic, c) {
 			continue
 		}
@@ -253,12 +265,43 @@ func suggest(ref schema.ColumnRef) mask.Decision {
 	return mask.Decision{Action: mask.Review}
 }
 
+// birthMasks hides a date of birth. It is never only moved: with the dates of all other
+// rows moved by the same distance, one known date would give it away.
+func birthMasks(c schema.Column) []mask.Decision {
+	words := schema.Words(c.Name)
+	last := words[len(words)-1]
+	null := mask.Decision{Action: mask.Null}
+	fixed := func(v string) []mask.Decision { return []mask.Decision{null, {Action: mask.Fixed, Value: v}} }
+	switch {
+	case c.DataType == "date":
+		return fixed("2000-01-01")
+	case c.DataType == "time":
+		return fixed("00:00:00")
+	case c.Kind == schema.KindTemporal:
+		return fixed("2000-01-01 00:00:00")
+	case (c.Kind == schema.KindInt || c.Kind == schema.KindString && c.Enum == nil) && (c.DataType == "year" || last == "year"):
+		return fixed("2000")
+	case c.Kind != schema.KindString || c.Enum != nil:
+		return nil // Such as the month alone. A person decides.
+	case slices.Contains([]string{"dob", "birth", "birthday", "birthdate", "date", "on", "born", "dateofbirth", "geburtsdatum", "geburtstag", "geboortedatum"}, last):
+		return append(fixed("2000-01-01"), mask.Decision{Action: mask.Redact})
+	}
+	return []mask.Decision{null, {Action: mask.Redact}, {Action: mask.Hash}} // Such as the place of birth.
+}
+
+// shortBinary recognises fixed and short binary data, such as a UUID or a checksum. An
+// app can stumble over an empty one, so it gets random looking bytes instead.
+func shortBinary(c schema.Column) bool {
+	const longest = 255
+	return (c.DataType == "binary" || c.DataType == "varbinary") && c.Length <= longest
+}
+
 // worthHashing rejects columns so small that most values would look alike, and
 // numbers that only mention a sensitive word, such as is_phone_verified.
 func worthHashing(topic string, c schema.Column) bool {
 	switch c.Kind {
 	case schema.KindInt, schema.KindDecimal, schema.KindBit:
-		return (topic == "phone" || topic == "identifier" || topic == "uuid") && slices.Contains([]string{"int", "bigint", "decimal"}, c.DataType)
+		return (topic == "phone" || topic == "ip" || topic == "identifier" || topic == "uuid") && slices.Contains([]string{"int", "bigint", "decimal"}, c.DataType)
 	}
 	return c.Length >= 8
 }
@@ -282,11 +325,12 @@ var topics = []struct {
 	phrases string
 }{
 	{"email", "email, e mail, mail"},
-	{"identifier", "ip, ips, ipv4, ipv6, mac address, mac, device id, imei, user agent"},
+	{"ip", "ip, ips, ipv4, ipv6"},
+	{"identifier", "mac address, mac, device id, imei, user agent"},
 	{"secret", "password, passwd, pwd, passcode, secret, token, api key, private key, access key, otp, pin, cvv, cvc, " +
 		"session, cookie, signature, salt, hash, recovery code, recovery codes, credential, credentials, auth"},
 	{"phone", "phone, telephone, tel, mobile, cell, cellphone, msisdn, whatsapp, fax"},
-	{"birth", "dob, birth, birthday, birthdate"},
+	{"birth", "dob, birth, birthday, birthdate, born, dateofbirth, nacimiento, nascimento, naissance, nascita, geburtsdatum, geburtstag, geboortedatum"},
 	{"identifier", "ssn, social security, passport, national id, aadhaar, aadhar, pan, tax id, tin, vat id, vat number, gstin, " +
 		"iban, bic, swift, account no, account number, bank account, routing number, card, card number, license, licence, " +
 		"username, user name, login, handle, external id"},
@@ -300,11 +344,6 @@ var topics = []struct {
 		"gender, sex, age, religion, caste, race, ethnicity, nationality, marital status, diagnosis, health, medical, blood, " +
 		"disability, salary, wage, income, weight, height, political, orientation, number, num, no, code, ref, reference, identifier"},
 }
-
-var people = strings.Fields("user users customer customers employee employees person people contact contacts patient patients " +
-	"member members student students staff author authors admin admins client clients guest guests lead leads driver drivers " +
-	"recipient recipients teacher teachers doctor doctors applicant applicants candidate candidates subscriber subscribers " +
-	"participant participants")
 
 // topicOf says why a column name looks sensitive, or returns "".
 func topicOf(ref schema.ColumnRef) string {
@@ -336,7 +375,7 @@ func topicOf(ref schema.ColumnRef) string {
 	}
 	if len(words) == 1 && words[0] == "name" {
 		table := schema.Words(ref.Table.Name)
-		if len(table) > 0 && (slices.Contains(people, table[len(table)-1]) || hasContact(ref.Table)) {
+		if len(table) > 0 && (schema.IsPerson(table[len(table)-1]) || hasContact(ref.Table)) {
 			return "person"
 		}
 		return "unsure"

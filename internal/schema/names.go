@@ -74,6 +74,14 @@ func NameKey(words []string) string {
 	return b.String()
 }
 
+var people = strings.Fields("user users customer customers employee employees person people contact contacts patient patients " +
+	"member members student students staff author authors admin admins client clients guest guests lead leads driver drivers " +
+	"recipient recipients teacher teachers doctor doctors applicant applicants candidate candidates subscriber subscribers " +
+	"participant participants")
+
+// IsPerson reports whether a lower case word stands for a kind of person.
+func IsPerson(word string) bool { return slices.Contains(people, word) }
+
 var typeName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_\\.:/-]{0,189}$`)
 
 // LooksLikeTypeName reports whether a value of a type column looks like a class

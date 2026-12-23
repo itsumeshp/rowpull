@@ -203,7 +203,7 @@ func (u *UI) Show(ctx context.Context, title string, lines []Line) error {
 			body := rows - 4
 			top = max(0, min(top, len(lines)-body))
 			u.frame(columns, S(Plain, "  "+title), lines[top:min(top+body, len(lines))], body,
-				S(Dim, "  "+position(top, body, len(lines))+"↑↓ scroll · Esc back"))
+				S(Dim, "  "+position(top, body, len(lines))+"↑↓ scroll · q, Enter or Esc back"))
 			k, err := u.next(ctx, columns, rows)
 			if err != nil {
 				return err

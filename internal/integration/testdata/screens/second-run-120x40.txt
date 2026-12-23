@@ -3,6 +3,8 @@
 
   ✓ DONE   orders-48213.sql   37 rows, 35 columns hidden
 
+  ! Maybe incomplete: 1 column looks like a link to another table, but nothing declares it, so its rows are not here.
+    --verbose shows it.
     Hidden is not anonymous. Visible columns are real and can still identify people.
     Keep it out of git. Add this line to .gitignore: /orders-*.sql
 

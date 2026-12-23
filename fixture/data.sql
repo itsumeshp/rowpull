@@ -5,13 +5,15 @@ SET foreign_key_checks = 0, sql_mode = 'NO_AUTO_VALUE_ON_ZERO', time_zone = '+00
 SET SESSION cte_max_recursion_depth = 20000;
 
 -- The main slice: order 48213.
+-- Created at least 40 days apart, and as far from the c_date below: created_at moves by up
+-- to 30 days, and must never become the real date of another row.
 INSERT INTO users (id, name, email, default_address_id, created_at) VALUES
   (501, 'Asha Example', 'asha@example.test', 701, '2024-01-01 00:00:00'),
-  (502, 'Ravi Example', 'ravi@example.test', 710, '2024-01-02 00:00:00'),
-  (503, 'Mina Example', 'mina@example.test', NULL, '2024-01-03 00:00:00'),
-  (504, 'Omar Example', 'omar@example.test', NULL, '2024-01-04 00:00:00'),
-  (505, 'Lena Example', 'lena@example.test', NULL, '2024-01-05 00:00:00'),
-  (506, 'Gift Example', 'gift@example.test', NULL, '2024-01-06 00:00:00');
+  (502, 'Ravi Example', 'ravi@example.test', 710, '2024-04-10 00:00:00'),
+  (503, 'Mina Example', 'mina@example.test', NULL, '2024-05-20 00:00:00'),
+  (504, 'Omar Example', 'omar@example.test', NULL, '2024-06-29 00:00:00'),
+  (505, 'Lena Example', 'lena@example.test', NULL, '2024-08-08 00:00:00'),
+  (506, 'Gift Example', 'gift@example.test', NULL, '2024-09-17 00:00:00');
 UPDATE users SET
   phone = CONCAT('+1 555 0100 ', id),
   -- 400 days apart: a shifted date can then never be the real date of another user.

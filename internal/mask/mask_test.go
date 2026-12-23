@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -117,42 +118,143 @@ func TestHashNumbersStayInRange(t *testing.T) {
 }
 
 func TestDateShift(t *testing.T) {
-	m := masker(t, testKey)
 	d := Decision{Action: DateShift, MaxDays: 5}
 	col := func(typ string) schema.Column { return schema.Column{DataType: typ, Kind: schema.KindTemporal} }
-	start := time.Date(2024, 2, 27, 0, 0, 0, 0, time.UTC)
-	for i := range 100 {
-		in := start.AddDate(0, 0, i)
-		out, err := time.Parse(time.DateOnly, one(t, m, d, col("date"), in.Format(time.DateOnly)))
-		moved := out.Sub(in).Hours() / 24
-		if err != nil || moved == 0 || math.Abs(moved) > 5 {
-			t.Fatalf("moved by %v days, %v", moved, err)
+	seen := map[int]bool{}
+	for i := range 200 {
+		m := masker(t, testKey+strconv.Itoa(i))
+		days := m.shiftDays(5)
+		if days == 0 || days < -5 || days > 5 || days != masker(t, testKey+strconv.Itoa(i)).shiftDays(5) {
+			t.Fatalf("moved by %d days", days)
+		}
+		seen[days] = true
+		// The same day and time in each type, so that they can still be compared.
+		at := time.Date(2024, 2, 27, 10, 11, 12, 0, time.UTC).AddDate(0, 0, i)
+		want := at.AddDate(0, 0, days)
+		if got := one(t, m, d, col("date"), at.Format(time.DateOnly)); got != want.Format(time.DateOnly) {
+			t.Fatalf("%v became %s, want %v", at, got, want)
+		}
+		for _, typ := range []string{"datetime", "timestamp"} {
+			if got := one(t, m, d, col(typ), at.Format(time.DateTime)+".120"); got != want.Format(time.DateTime)+".120" {
+				t.Fatalf("%s %v became %s, want %v", typ, at, got, want)
+			}
 		}
 	}
-	for in, want := range map[string]string{
-		"2024-05-01 10:11:12.120000": `^2024-0[45]-\d\d \d\d:\d\d:\d\d\.\d{6}$`,
-		"2024-05-01 10:11:12.000":    `^2024-0[45]-\d\d \d\d:\d\d:\d\d\.000$`,
-		"0000-00-00 00:00:00":        `^0000-00-00 00:00:00$`,
-		"2023-00-17 01:02:03.5":      `^0000-00-00 00:00:00$`,
-		"9999-12-31 23:59:59":        `^9999-12-\d\d \d\d:\d\d:\d\d$`,
+	if len(seen) != 10 {
+		t.Errorf("only these distances are used: %v", seen)
+	}
+}
+
+func TestShiftAtTheLimits(t *testing.T) {
+	for _, tt := range []struct {
+		dataType, in string
+		days         int
+		want         string
+	}{
+		{"datetime", "0000-00-00 00:00:00", 3, "0000-00-00 00:00:00"},
+		{"date", "0000-00-00", -3, "0000-00-00"},
+		{"date", "2023-01-00", 3, "2023-01-04"}, // Allowed by some settings of MySQL.
+		{"date", "2023-02-31", 1, "2023-03-01"},
+		{"datetime", "2023-00-17 01:02:03.5", 1, "2023-01-18 01:02:03.5"},
+		{"timestamp", "1970-01-02 05:00:00.25", -3, "1970-01-01 00:00:01.00"},
+		{"timestamp", "2038-01-18 03:00:00.123", 3, "2038-01-19 03:14:07.999"},
+		{"timestamp", "2038-01-18 03:00:00", 3, "2038-01-19 03:14:07"},
+		{"datetime", "9999-12-31 00:00:00", 3, "9999-12-31 23:59:59"},
+		{"date", "9999-12-30", 3, "9999-12-31"},
+		{"date", "0001-01-01", -3, "0001-01-01"},
 	} {
-		if out := one(t, m, d, col("datetime"), in); !regexp.MustCompile(want).MatchString(out) {
-			t.Errorf("%s became %s", in, out)
+		if got := shift(schema.Column{DataType: tt.dataType, Kind: schema.KindTemporal}, tt.in, tt.days); got != tt.want {
+			t.Errorf("%s %s by %d days became %s, want %s", tt.dataType, tt.in, tt.days, got, tt.want)
 		}
 	}
-	for i := range 100 {
-		in := start.Add(time.Duration(i) * time.Hour)
-		text := one(t, m, d, col("datetime"), in.Format(time.DateTime)+".123456")
-		out, err := time.Parse(time.DateTime, text)
-		moved := out.Sub(in).Abs()
-		if err != nil || moved < 24*time.Hour || moved > 5*24*time.Hour+time.Second || strings.HasSuffix(text, in.Format("15:04:05")+".123456") {
-			t.Fatalf("%v became %s, moved by %v, %v", in, text, moved, err)
+	// None overtakes another, also where they stop.
+	last := ""
+	for hour := range 24 * 10 {
+		at := time.Date(2038, 1, 9, 0, 0, 0, 0, time.UTC).Add(time.Duration(hour) * time.Hour)
+		if !inRange(schema.Column{DataType: "timestamp"}, at) {
+			break
+		}
+		got := shift(schema.Column{DataType: "timestamp"}, at.Format(time.DateTime), 4)
+		if got < last {
+			t.Fatalf("%s comes after %s", got, last)
+		}
+		last = got
+	}
+}
+
+func TestIP(t *testing.T) {
+	m, d := masker(t, testKey), Decision{Action: IP}
+	v4, v6 := netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("2001:db8::/32")
+	bin := func(dataType string, length int) schema.Column {
+		return schema.Column{Name: "c", DataType: dataType, Kind: schema.KindBinary, Length: length, Nullable: true}
+	}
+	raw := func(s string) string { return string(netip.MustParseAddr(s).AsSlice()) }
+	for _, tt := range []struct {
+		name string
+		c    schema.Column
+		in   string
+		want netip.Prefix
+	}{
+		{"v4", text(45), "203.0.113.9", v4},
+		{"v4 in the shortest column", text(15), "203.0.113.9", v4},
+		{"v6", text(45), "2400:cb00::1", v6},
+		{"v6 in a short column", text(15), "::1", v6},
+		{"v6 in a middle column", text(30), "2400:cb00::1", v6},
+		{"no address", text(45), "unknown", v4},
+		{"a list", text(200), "203.0.113.9, 203.0.113.10", v4},
+		{"4 bytes", bin("binary", 4), raw("203.0.113.9"), v4},
+		{"4 bytes in varbinary", bin("varbinary", 16), raw("203.0.113.9"), v4},
+		{"16 bytes", bin("binary", 16), raw("2400:cb00::1"), v6},
+		{"16 bytes in varbinary", bin("varbinary", 16), raw("2400:cb00::1"), v6},
+		{"broken bytes", bin("varbinary", 16), "\x01\x02", v4},
+		{"text in bytes", bin("varbinary", 45), "2400:cb00::1", v6},
+	} {
+		if err := Compatible(&schema.Table{Columns: []schema.Column{tt.c}}, 0, d); err != nil {
+			t.Errorf("%s: %v", tt.name, err)
+		}
+		out := one(t, m, d, tt.c, tt.in)
+		at, err := netip.ParseAddr(out)
+		if tt.c.Kind == schema.KindBinary && tt.name != "text in bytes" {
+			var ok bool
+			at, ok = netip.AddrFromSlice([]byte(out))
+			if err = nil; !ok {
+				err = errors.New("wrong size")
+			}
+		}
+		if err != nil || !tt.want.Contains(at) || len(out) > tt.c.Length || out == tt.in {
+			t.Errorf("%s: %q became %q, want one of %v, %v", tt.name, tt.in, out, tt.want, err)
+		}
+		if out != one(t, m, d, tt.c, tt.in) {
+			t.Errorf("%s: equal values must get equal addresses", tt.name)
+		}
+		if one(t, m, d, tt.c, "") != "" {
+			t.Errorf("%s: an empty value must stay empty", tt.name)
+		}
+		if v, _ := m.value(d, tt.c, columnLimits(tt.c), schema.Value{}, ""); v.Valid {
+			t.Errorf("%s: NULL must stay NULL", tt.name)
 		}
 	}
-	for _, in := range []string{"1970-01-01 00:00:01", "2038-01-19 03:14:07.999999"} {
-		at, err := time.Parse("2006-01-02 15:04:05", one(t, m, d, col("timestamp"), in))
-		if err != nil || !inRange(col("timestamp"), at) {
-			t.Errorf("%s left the range of TIMESTAMP: %v, %v", in, at, err)
+	for _, c := range []schema.Column{text(14), bin("binary", 8), bin("varbinary", 15), {DataType: "int", Kind: schema.KindInt}} {
+		if Compatible(&schema.Table{Columns: []schema.Column{c}}, 0, d) == nil {
+			t.Errorf("ip must not fit %s(%d)", c.DataType, c.Length)
+		}
+	}
+}
+
+func TestHashOfBytesKeepsTheSize(t *testing.T) {
+	m, d := masker(t, testKey), Decision{Action: Hash}
+	for _, tt := range []struct {
+		dataType           string
+		length, size, want int
+	}{
+		{"binary", 1, 1, 1}, {"binary", 16, 16, 16}, {"binary", 100, 100, 100}, {"binary", 255, 255, 255},
+		{"varbinary", 255, 20, 20}, {"varbinary", 255, 200, 200}, {"varbinary", 255, 1, 4}, {"varbinary", 2, 1, 2}, {"varbinary", 255, 0, 0},
+	} {
+		c := schema.Column{DataType: tt.dataType, Kind: schema.KindBinary, Length: tt.length}
+		in := strings.Repeat("x", tt.size)
+		out := one(t, m, d, c, in)
+		if len(out) != tt.want || tt.size > 0 && out == in || tt.want > 64 && strings.Contains(out, "\x00\x00\x00\x00") {
+			t.Errorf("%s(%d) with %d bytes: got %d bytes, want %d", tt.dataType, tt.length, tt.size, len(out), tt.want)
 		}
 	}
 }

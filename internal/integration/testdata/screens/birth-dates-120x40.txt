@@ -1,0 +1,12 @@
+
+  ROWPULL   shop → invoices 1
+
+  ! 2 dates of birth are moved, not hidden: users.dob, users.birthday. All dates move by the same number of days now,
+    so one known date gives the others away.
+
+  Hide them completely?
+  ❯ Yes, hide them (recommended)
+    No, leave them as before
+
+  They become empty, or 2000-01-01 where a column needs a value. Saved with the rest.
+  ↑↓ move · Enter select · Esc cancel

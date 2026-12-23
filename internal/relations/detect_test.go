@@ -70,8 +70,17 @@ func TestDetect(t *testing.T) {
 		{"prefix of the child", []string{"oauth_clients: id!", "oauth_tokens: id!, client_id"}, nil,
 			[]string{"oauth_tokens(client_id) -> oauth_clients(id) likely"}},
 		{"external ids", []string{"users: id!, external_auth_id=text, stripe_id=text", "tokens: id!, token_id=text, client_id"}, nil,
-			[]string{"tokens(token_id) -> ? no target", "tokens(client_id) -> ? no target",
+			[]string{"tokens(token_id) -> ? no target", "tokens(client_id) -> users(id) likely",
 				"users(external_auth_id) -> ? no target", "users(stripe_id) -> ? no target"}},
+		{"people without a table of their own", []string{"users: id!", "invoices: id!, customer_id, member_id=text, buyer_id", "activity_log: id!, causer_id"}, nil,
+			[]string{"activity_log(causer_id) -> users(id) clear", "invoices(customer_id) -> users(id) likely", "invoices(member_id) -> ? no target",
+				"invoices(buyer_id) -> users(id) likely"}},
+		{"people with a table of their own", []string{"users: id!", "customers: id!", "invoices: id!, customer_id"}, nil,
+			[]string{"invoices(customer_id) -> customers(id) clear"}},
+		{"references", []string{"orders: id!", "invoices: id!, order_ref, batch_ref, invoice_ref, stripe_ref", "logs: id!, order_ref=text"}, nil,
+			[]string{"invoices(order_ref) -> orders(id) likely", "invoices(batch_ref) -> ? no target", "invoices(stripe_ref) -> ? no target", "logs(order_ref) -> ? no target"}},
+		{"key with the end of the table name", []string{"wp_posts: post_id!, title=text", "order_items: order_id!, line_no"}, nil,
+			[]string{"order_items(order_id) -> ? no target"}},
 		{"type without an id", []string{"files: id!, mime_type"}, nil, nil},
 		{"typed table", []string{"entities: id!, type!", "tags: id!, entity_id, entity_type", "drafts: id!, page_id, shelf_id"},
 			map[string][]string{"entities.type": {"page", "book"}},
@@ -91,6 +100,27 @@ func TestDetect(t *testing.T) {
 				t.Errorf("got\n%s\nwant\n%s", got, want)
 			}
 		})
+	}
+}
+
+// Only a column that could be a link of this database is worth a warning.
+func TestLost(t *testing.T) {
+	s := build("users: id!, name=text", "tokens: id!, token_id=text, stripe_id=text, user_stripe_id=text, stripe_ref=text, national_id=text, "+
+		"batch_id, order_ref=text, member_id=text, created_by=text")
+	var lost []string
+	for _, f := range Detect(s, Config{}, nil) {
+		if f.Lost() {
+			lost = append(lost, f.Child.Columns[f.Cols[0]].Name)
+		}
+	}
+	if got := strings.Join(lost, " "); got != "batch_id order_ref member_id" {
+		t.Errorf("got %s", got)
+	}
+	c := Config{Ignore: []Ignore{{Table: "tokens", Columns: []string{"batch_id", "order_ref", "member_id"}}}}
+	for _, f := range Detect(s, c, nil) {
+		if f.Lost() {
+			t.Errorf("%s is ignored", f)
+		}
 	}
 }
 

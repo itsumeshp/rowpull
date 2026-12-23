@@ -1,0 +1,24 @@
+
+  ROWPULL   shop → invoices 1
+
+  ✓ Found 5 linked rows in 4 tables
+
+    invoices 1
+    └─ activity_log 1, users 2, countries 1
+    also follows 2 links that MySQL does not know
+  ! 2 columns look like links, but no table fits: invoices.order_ref, invoices.batch_id (d)
+
+  Personal and unclear data that will be hidden
+
+    users.name   →  Tezeve Berizilo
+    users.email  →  ucwtcwmdumeyopu63@example.test
+    + 15 more columns
+
+  How do you want to continue?
+  ❯ Hide everything unclear (safest)
+    Same, but keep real dates
+    Choose columns myself
+    Cancel
+
+  Real: ids, links, numbers, yes/no and fixed lists. Dates move together.
+  ↑↓ move · Enter select · d details · Esc cancel

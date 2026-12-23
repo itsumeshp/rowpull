@@ -73,7 +73,8 @@ type proposal struct {
 	stuck     []schema.ColumnRef
 	decisions mask.Decisions // Of hidden.
 	examples  [][2]string
-	shared    []sharing // Tables that have only a phone or an email in common.
+	lost      []relations.Finding // Links of the record that lead to no known table.
+	shared    []sharing           // Tables that have only a phone or an email in common.
 }
 
 // propose reads the slice with all proven links and masks it. It closes the
@@ -83,7 +84,7 @@ func propose(ctx context.Context, cfg settings, env Env) (*proposal, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &proposal{links: g.proven, relations: cfg.project.Relations.Draft(g.proven)}
+	p := &proposal{links: g.proven, lost: g.lost, relations: cfg.project.Relations.Draft(g.proven)}
 	trial := *cfg.project
 	file := *cfg.project.File
 	file.Relations, trial.File = p.relations, &file
@@ -262,7 +263,7 @@ func decide(ctx context.Context, cfg settings, env Env) (p *proposal, asked bool
 	if len(p.unclear) == 0 || len(cfg.project.Policy.Tables) > 0 {
 		hideAll = "Hide these columns (safest)"
 	}
-	options := []ui.Option{{Label: hideAll, About: "Real: ids, links, numbers, yes/no and fixed lists. Hidden dates move."}}
+	options := []ui.Option{{Label: hideAll, About: "Real: ids, links, numbers, yes/no and fixed lists. Dates move together."}}
 	kinds := []int{all}
 	hasDates := slices.ContainsFunc(p.unclear, isTime)
 	if kept := p.settings(); len(kept) > 0 {
@@ -278,7 +279,7 @@ func decide(ctx context.Context, cfg settings, env Env) (p *proposal, asked bool
 			kinds = append(kinds, settingsAndDates)
 		}
 	} else if hasDates {
-		options = append(options, ui.Option{Label: "Same, but keep real dates", About: "Dates such as created_at stay real and in order. Birth dates stay hidden."})
+		options = append(options, ui.Option{Label: "Same, but keep real dates", About: "Dates such as created_at stay real. Birth dates stay hidden."})
 		kinds = append(kinds, dates)
 	}
 	options = append(options,
@@ -404,7 +405,7 @@ func (p *proposal) page(cfg settings, columns, rows int) []ui.Line {
 		}
 		// The rest of the screen, with the question, takes the other lines.
 		others := 20 + len(p.examples)
-		for _, more := range []bool{len(p.links) > 0, len(p.shared) > 0} {
+		for _, more := range []bool{len(p.links) > 0, len(p.lost) > 0, len(p.shared) > 0} {
 			if more {
 				others++
 			}
@@ -413,6 +414,9 @@ func (p *proposal) page(cfg settings, columns, rows int) []ui.Line {
 	}
 	if n := len(p.links); n > 0 {
 		out = append(out, ui.S(ui.Dim, fmt.Sprintf("    also follows %s that MySQL does not know", count(n, "link"))))
+	}
+	if len(p.lost) > 0 {
+		out = append(out, ui.Line{{Style: ui.Warn, Text: "  ! "}, {Text: ui.Cut(lostText(p.lost, false), columns-9) + " (d)"}})
 	}
 	if len(p.shared) > 0 {
 		out = append(out, ui.Line{{Style: ui.Warn, Text: "  ! "}, {Text: "not copied: " + sharedText(p.shared) + " (d)"}})
@@ -485,6 +489,14 @@ func (p *proposal) details(columns int) []ui.Line {
 			ui.S(ui.Dim, "  Guessed from names. The sampled values exist there, but small"), ui.S(ui.Dim, "  numbers often do by chance, so read the list."), nil)
 		for _, f := range p.links {
 			out = append(out, wrapped(fmt.Sprintf("%s (%d of %d values)", f, f.Found, f.Checked), columns)...)
+		}
+		out = append(out, nil)
+	}
+	if len(p.lost) > 0 {
+		out = append(out, ui.L("  Columns that look like links, but no table fits"),
+			ui.S(ui.Dim, "  Their rows are not copied. You can add the link to rowpull.json, or"), ui.S(ui.Dim, "  put the column under \"ignore\". See: rowpull help relations"), nil)
+		for _, f := range p.lost {
+			out = append(out, wrapped(schema.ColumnRef{Table: f.Child, Col: f.Cols[0]}.String(), columns)...)
 		}
 		out = append(out, nil)
 	}
