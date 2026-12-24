@@ -188,11 +188,18 @@ Decisions:
   tables called countries, currencies, languages, timezones or locales, unless such a
   table also has a column about people.
 
+  A column that looks personal and is kept gives a warning at every export, because older
+  versions kept some of them without a question. If the real values are wanted, say so:
+    "phone1": {"action": "keep", "personal": true}
+  rowpull writes this when you tick such a column, or answer no when 'rowpull init' offers
+  to hide it. It can stand next to "allow_leftovers", and new columns never inherit it.
+
   "columns" is optional. It holds rules: one decision for a column name in every
   table that is listed under "tables".
   - The entry of a table always wins.
   - A keep rule does not cover a column that 'rowpull init' would mask, or whose
-    type differs from the others. Such a column needs its own entry.
+    type differs from the others. Such a column needs its own entry. "personal" on the
+    rule does not change that.
   - A new table is not covered. On a terminal the next export asks about it. Elsewhere it
     blocks until 'rowpull init' has listed it and printed which columns the rules decide.
   - A new column in a listed table is covered at once if it fits a rule.
@@ -200,8 +207,8 @@ Decisions:
   tables. 'policy check' prints how many columns each rule covers.
 
 For CI: 'rowpull policy check' fails while a column is undecided. It only warns about
-dates of birth with date_shift, which older versions chose. 'rowpull init' on a terminal
-offers to change them.
+dates of birth with date_shift, and about personal columns with keep, which older versions
+chose. 'rowpull init' on a terminal offers to change them.
 `
 
 const helpSafety = `Leftover check: before anything is written, rowpull searches all values of the

@@ -1,0 +1,12 @@
+
+  ROWPULL   shop → orders 48213
+
+  ! 5 columns look personal, but are copied as they are: orders.email_id,
+    orders.phone1, orders.mobileno, and 2 more.
+
+  Hide them?
+    Yes, hide them (recommended)
+  ❯ No, show them
+
+  The real values are copied. Your answer is saved, so nobody asks again.
+  ↑↓ move · Enter select · d details · Esc cancel

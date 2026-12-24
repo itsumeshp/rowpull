@@ -162,7 +162,7 @@ func suggestGroup(before mask.Decisions, group []schema.ColumnRef) mask.Decision
 	var found []mask.Decision
 	for _, ref := range group {
 		d, ok := before[ref]
-		d.AllowLeftovers = false // Accepted for one column, and never inherited.
+		d = d.Plain()
 		if ok && d.Action != mask.Review && !slices.Contains(found, d) {
 			found = append(found, d)
 		}
@@ -177,11 +177,7 @@ func suggestGroup(before mask.Decisions, group []schema.ColumnRef) mask.Decision
 		emails, ips := 0, 0
 		rows := slices.ContainsFunc(group, namedID)
 		for _, ref := range group {
-			topic := keyTopicOf(ref)
-			if rows && idOfPerson(ref.Column()) != "" {
-				topic = "" // An email_id that refers to emails.id is the number of a row.
-			}
-			switch topic {
+			switch relatedTopic(ref, rows) {
 			case "":
 			case "unsure":
 				return review
@@ -215,6 +211,41 @@ func suggestGroup(before mask.Decisions, group []schema.ColumnRef) mask.Decision
 	return d
 }
 
+// relatedTopic is the topic of a column in a group. rows says that a column of the
+// group is just called id. Then an email_id is the number of a row.
+func relatedTopic(ref schema.ColumnRef, rows bool) string {
+	if rows && idOfPerson(ref.Column()) != "" {
+		return ""
+	}
+	return keyTopicOf(ref)
+}
+
+// missedNumber recognises numbers such as contact and salary1. A new policy asks about
+// them, but older versions kept them without a question.
+func missedNumber(c schema.Column) bool {
+	return Family(c) == "number" && (contactName(c) || len(nameWords(c.Name)) > len(schema.Words(c.Name)))
+}
+
+// personal reports whether a column looks personal by its name, and a new policy would
+// hide it or ask about it for the first time. What only counts, or numbers the rows of a table of addresses, is left out.
+func (g *suggester) personal(ref schema.ColumnRef) bool {
+	topic := ownTopic(ref)
+	if group := g.groups[ref]; group != nil {
+		topic = relatedTopic(ref, slices.ContainsFunc(group, namedID))
+	} else if topic == "unsure" && missedNumber(ref.Column()) {
+		return true
+	}
+	if !slices.Contains(personalTopics, topic) || limitedSetting(ref) {
+		return false
+	}
+	words := nameWords(ref.Column().Name)
+	switch last := words[len(words)-1]; {
+	case topic == "address" && slices.Contains(idWords, last), last == "count" && Family(ref.Column()) == "number":
+		return false
+	}
+	return g.suggest(ref).Masks()
+}
+
 // suggest proposes a decision for a column without relations. It proposes keep
 // only for structurally safe columns, and review whenever it is not sure.
 func suggest(ref schema.ColumnRef) mask.Decision {
@@ -223,10 +254,7 @@ func suggest(ref schema.ColumnRef) mask.Decision {
 		return mask.Decision{Action: mask.Keep}
 	}
 	var tries []mask.Action
-	topic := topicOf(ref)
-	if slices.Contains(t.Key, ref.Col) {
-		topic = keyTopicOf(ref)
-	}
+	topic := ownTopic(ref)
 	switch topic {
 	case "":
 		if structurallySafe(t, ref.Col) {
@@ -336,7 +364,7 @@ var topics = []struct {
 		"session, cookie, signature, salt, hash, recovery code, recovery codes, credential, credentials, auth"},
 	{"phone", "phone, telephone, tel, mobile, cell, cellphone, msisdn, whatsapp, fax, contact no, contact number"},
 	{"birth", "dob, birth, birthday, birthdate, born, dateofbirth, nacimiento, nascimento, naissance, nascita, geburtsdatum, geburtstag, geboortedatum"},
-	{"identifier", "ssn, social security, passport, national id, aadhaar, aadhar, pan, tax id, tin, vat id, vat number, gstin, " +
+	{"identifier", "ssn, social security, passport, national id, aadhaar, aadhar, pan, tax id, tin, vat id, vat number, vat no, gstin, gst number, gst no, " +
 		"iban, bic, swift, account no, account number, bank account, routing number, card, card number, license, licence, " +
 		"username, user name, login, handle, external id"},
 	{"person", "first name, last name, middle name, mid name, full name, given name, family name, maiden name, surname, firstname, " +
@@ -385,7 +413,22 @@ func topicOf(ref schema.ColumnRef) string {
 		}
 		return "unsure"
 	}
+	if contactName(c) {
+		return "unsure"
+	}
 	return ""
+}
+
+// ownTopic is the topic of a column without relations. As a key it can be the number of
+// a row, but a contact that refers to nothing is more likely a phone number.
+func ownTopic(ref schema.ColumnRef) string {
+	if !slices.Contains(ref.Table.Key, ref.Col) {
+		return topicOf(ref)
+	}
+	if topic := keyTopicOf(ref); topic != "" || !contactName(ref.Column()) {
+		return topic
+	}
+	return "unsure"
 }
 
 // hasContact reports whether a table holds an email address, a phone number or a
@@ -424,7 +467,7 @@ func keyTopicOf(ref schema.ColumnRef) string {
 	}
 	words := nameWords(c.Name)
 	padded := " " + strings.Join(words, " ") + " "
-	isID := len(words) > 0 && slices.Contains([]string{"id", "uuid", "guid", "ulid"}, words[len(words)-1])
+	isID := len(words) > 0 && slices.Contains(idWords, words[len(words)-1])
 	for _, group := range topics {
 		for _, phrase := range strings.Split(group.phrases, ", ") {
 			if strings.Contains(padded, " "+phrase+" ") && !isReferenceWord(phrase) && (!isID || strings.HasSuffix(phrase, " id")) {

@@ -15,7 +15,8 @@ func TestNameWords(t *testing.T) {
 		"emailid": "email id", "PhoneNo": "phone no", "alt_phone2": "alt phone 2",
 		// Words that are known as they are, and names that only start or end like one.
 		"email": "email", "username": "username", "pincode": "pincode", "address1": "address1", "ipv4": "ipv4", "phonecode": "phonecode",
-		"cardinal": "cardinal", "panel": "panel", "telecom": "telecom", "orderno": "orderno", "md5": "md5", "salary1": "salary1",
+		"cardinal": "cardinal", "panel": "panel", "telecom": "telecom", "orderno": "orderno", "md5": "md5", "code1": "code1", "ref1": "ref1", "no1": "no1",
+		"salary1": "salary 1", "contact_no2": "contact no 2", "marital_status1": "marital status 1", "device_id2": "device id2",
 		// Most likely the number of a row.
 		"addressid": "addressid", "cardid": "cardid", "deviceid": "deviceid", "userid": "userid",
 	} {

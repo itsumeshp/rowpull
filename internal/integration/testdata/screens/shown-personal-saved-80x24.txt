@@ -1,0 +1,11 @@
+
+  ROWPULL   shop → orders 48213
+
+  ! 5 columns look personal, but are copied as they are: orders.email_id,
+    orders.phone1, orders.mobileno, and 2 more.
+
+  ❯ Yes, hide them (recommended)
+
+  ✓ SAVED   rowpull.json   5 decisions changed
+
+  Next:  rowpull orders:48213

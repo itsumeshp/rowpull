@@ -57,7 +57,7 @@ func runSetup(ctx context.Context, cfg settings, env Env) error {
 			return err
 		}
 		cfg.showHeader(env)
-		births, err := offerBirths(ctx, cfg, env)
+		older, err := offerHiding(ctx, cfg, env)
 		if err != nil {
 			return err
 		}
@@ -72,8 +72,8 @@ func runSetup(ctx context.Context, cfg settings, env Env) error {
 			if err != nil {
 				return err
 			}
-			saved = "   " + count(n+births, "decision") + " changed"
-			if cfg.project.database != "" || births > 0 { // Nothing else was saved.
+			saved = "   " + count(n+older, "decision") + " changed"
+			if cfg.project.database != "" || older > 0 { // Nothing else was saved.
 				if err := cfg.saveProject(env); err != nil {
 					return err
 				}
@@ -228,83 +228,196 @@ func reportSetup(cfg settings, env Env, g *gathered, added []policy.Added) error
 	if len(g.lost) > 0 {
 		v.warn("warning: "+lostText(g.lost, false)+". Their rows are not copied.", "")
 	}
-	warnBirths(cfg.project.Policy.MovedBirths(g.sc), cfg, v)
+	pol := cfg.project.Policy
+	warnOld(pol.MovedBirths(g.sc), pol.ShownPersonal(g.sc), cfg, v)
 	logf(env.Stderr, "wrote %s. %d column name(s) are undecided and block exports, %d possible relation(s) were not added. "+
 		"Run '%s' in a terminal to decide, or edit the file.", shorten(env.Dir, cfg.project.path), len(questions), len(links), cfg.initCommand())
 	return nil
 }
 
-// warnBirths tells that dates of birth are only moved. An older version chose that.
-func warnBirths(moved []schema.ColumnRef, cfg settings, v *view) {
-	if len(moved) == 0 {
-		return
+const (
+	birthWhy = " All dates move by the same number of days now, so one known date gives the others away."
+	// markAdvice says how to change a file by hand.
+	markAdvice = `Use a mask. If the real values are wanted, write {"action": "keep", "personal": true}.`
+)
+
+// warnOld tells what older versions decided and a new file would not: dates of birth that
+// are only moved, and personal columns that are copied as they are.
+func warnOld(births, shown []schema.ColumnRef, cfg settings, v *view) {
+	warn := func(text, byHand string) {
+		if cfg.usesProject() || cfg.command == "setup" {
+			byHand = "To change it, run in a terminal: " + settings{seed: cfg.seed}.initCommand()
+		}
+		v.warn("warning: "+text+" "+byHand, text+" "+byHand)
 	}
-	text := birthText(moved) + " All dates move by the same number of days now, so one known date gives the others away."
-	advice := " Use null or a fixed date."
-	if cfg.usesProject() || cfg.command == "setup" {
-		advice = " To change it, run in a terminal: " + settings{seed: cfg.seed}.initCommand()
+	if len(births) > 0 {
+		warn(birthText(births)+birthWhy, "Use null or a fixed date.")
 	}
-	v.warn("warning: "+text+advice, text+advice)
+	if len(shown) > 0 {
+		warn(shownText(shown), markAdvice)
+	}
 }
 
 func birthText(moved []schema.ColumnRef) string {
-	const most = 3
-	var names []string
-	for _, ref := range moved[:min(most, len(moved))] {
-		names = append(names, ref.String())
-	}
-	if more := len(moved) - most; more > 0 {
-		names = append(names, fmt.Sprintf("and %d more", more))
-	}
 	if len(moved) == 1 {
-		return "A date of birth is moved, not hidden: " + names[0] + "."
+		return "A date of birth is moved, not hidden: " + someColumns(moved) + "."
 	}
-	return fmt.Sprintf("%d dates of birth are moved, not hidden: %s.", len(moved), strings.Join(names, ", "))
+	return fmt.Sprintf("%d dates of birth are moved, not hidden: %s.", len(moved), someColumns(moved))
 }
 
-// offerBirths asks whether dates of birth that are only moved should be hidden. The
-// answer is stored together with the others. It returns the number of changed columns.
-func offerBirths(ctx context.Context, cfg settings, env Env) (int, error) {
+func shownText(shown []schema.ColumnRef) string {
+	if len(shown) == 1 {
+		return "1 column looks personal, but is copied as it is: " + someColumns(shown) + "."
+	}
+	return fmt.Sprintf("%d columns look personal, but are copied as they are: %s.", len(shown), someColumns(shown))
+}
+
+// someColumns names the first columns and counts the others.
+func someColumns(refs []schema.ColumnRef) string {
+	const most = 3
+	var names []string
+	for _, ref := range refs[:min(most, len(refs))] {
+		names = append(names, ref.String())
+	}
+	if more := len(refs) - most; more > 0 {
+		names = append(names, fmt.Sprintf("and %d more", more))
+	}
+	return strings.Join(names, ", ")
+}
+
+// offerHiding asks whether to hide what older versions did not. The answers are stored
+// together with the others. It returns the number of changed columns.
+func offerHiding(ctx context.Context, cfg settings, env Env) (int, error) {
 	if cfg.project.disk == nil {
 		return 0, nil
 	}
 	done := env.UI.Busy("Reading the tables")
 	snap, sc, _, err := connect(ctx, cfg)
-	if err != nil {
-		done()
-		return 0, err
+	if err == nil {
+		_ = snap.Close() // Read-only, nothing can be lost. No transaction waits for the answers.
 	}
-	pol := cfg.project.Policy
-	changed := pol.Clone()
-	moved := pol.MovedBirths(sc)
-	changed.HideBirths(sc, moved)
-	left := changed.MovedBirths(sc)
-	moved = slices.DeleteFunc(moved, func(r schema.ColumnRef) bool { return slices.Contains(left, r) })
-	var problems []string
-	if len(moved) > 0 {
-		problems, err = worse(ctx, snap, sc, pol, changed)
-	}
-	_ = snap.Close() // Read-only, nothing can be lost. No transaction waits for the answer.
 	done()
-	if err != nil || len(moved) == 0 || len(problems) > 0 {
+	if err != nil {
 		return 0, err
 	}
-	v := newView(env, false)
-	v.warn("", birthText(moved)+" All dates move by the same number of days now, so one known date gives the others away.")
-	v.flush()
-	env.UI.Print(nil)
+	births, err := offerBirths(ctx, cfg, env, sc)
+	if err != nil {
+		return 0, err
+	}
+	shown, err := offerShown(ctx, cfg, env, sc)
+	return births + shown, err
+}
+
+// offerBirths asks about dates of birth that are only moved.
+func offerBirths(ctx context.Context, cfg settings, env Env, sc *schema.Schema) (int, error) {
+	pol := cfg.project.Policy
+	hidden, moved, err := hideOld(ctx, cfg, env, sc, pol.MovedBirths(sc))
+	if err != nil || len(moved) == 0 {
+		return 0, err
+	}
 	it, become := "it", "It becomes"
 	if len(moved) > 1 {
 		it, become = "them", "They become"
 	}
-	at, err := env.UI.Ask(ctx, ui.Menu{Question: "Hide " + it + " completely?", Options: []ui.Option{
+	at, err := askOld(ctx, cfg, env, []string{birthText(moved) + birthWhy}, ui.Menu{Question: "Hide " + it + " completely?", Options: []ui.Option{
 		{Label: "Yes, hide " + it + " (recommended)", About: become + " empty, or 2000-01-01 where a column needs a value. Saved with the rest."},
 		{Label: "No, leave " + it + " as before", About: "Every export will warn about it."}}})
 	if err != nil || at != 0 {
 		return 0, err
 	}
-	cfg.project.Policy = changed
-	return len(moved), nil
+	cfg.project.Policy = hidden
+	return len(pol.Changed(sc, hidden)), nil
+}
+
+// offerShown asks about personal columns that are copied as they are. A no is stored as
+// well, so that nobody is asked again.
+func offerShown(ctx context.Context, cfg settings, env Env, sc *schema.Schema) (int, error) {
+	pol := cfg.project.Policy
+	hidden, shown, err := hideOld(ctx, cfg, env, sc, pol.ShownPersonal(sc))
+	if err != nil || len(shown) == 0 {
+		return 0, err
+	}
+	texts := []string{shownText(shown)}
+	linked := slices.DeleteFunc(pol.Changed(sc, hidden), func(r schema.ColumnRef) bool { return slices.Contains(shown, r) })
+	if len(linked) > 0 {
+		texts = append(texts, "Hiding also changes what is linked to them: "+someColumns(linked)+".")
+	}
+	it, get := "it", "It gets"
+	if len(shown) > 1 {
+		it, get = "them", "They get"
+	}
+	// The text names only some of them, and the answer is about all.
+	details := func() (string, []ui.Line) {
+		columns, _ := env.UI.Size()
+		parts := []part{{title: "Columns that look personal"}}
+		for _, ref := range shown {
+			parts[0].names = append(parts[0].names, ref.String())
+		}
+		if len(linked) > 0 {
+			parts = addPart(parts, "Linked to them, so hidden together with them", linked)
+		}
+		return "All columns", confirmDetails(parts, columns)
+	}
+	at, err := askOld(ctx, cfg, env, texts, ui.Menu{Question: "Hide " + it + "?", Details: details, Options: []ui.Option{
+		{Label: "Yes, hide " + it + " (recommended)", About: get + " made-up or empty values. Saved with the rest."},
+		{Label: "No, show " + it, About: "The real values are copied. Your answer is saved, so nobody asks again."}}})
+	if err != nil {
+		return 0, err
+	}
+	if at != 0 {
+		hidden = pol.Clone()
+		hidden.Show(sc, shown)
+	}
+	cfg.project.Policy = hidden
+	return len(pol.Changed(sc, hidden)), nil
+}
+
+// askOld shows the texts above a question.
+func askOld(ctx context.Context, cfg settings, env Env, texts []string, menu ui.Menu) (int, error) {
+	page := func() []ui.Line {
+		v := newView(env, false)
+		for _, text := range texts {
+			v.warn("", text)
+		}
+		return append(append([]ui.Line{nil}, v.lines...), nil)
+	}
+	env.UI.Print(page()...)
+	menu.Page = func() []ui.Line { return append(header(cfg), page()...) }
+	return env.UI.Ask(ctx, menu)
+}
+
+// hideOld returns a policy that hides the columns, and the columns that it hides. What
+// cannot be hidden, or does not fit to the other decisions, is left out.
+func hideOld(ctx context.Context, cfg settings, env Env, sc *schema.Schema, refs []schema.ColumnRef) (*policy.Policy, []schema.ColumnRef, error) {
+	if len(refs) == 0 {
+		return nil, nil, nil
+	}
+	defer env.UI.Busy("Checking the columns")()
+	try := func(from *policy.Policy, refs []schema.ColumnRef) (*policy.Policy, []schema.ColumnRef, error) {
+		next := from.Clone()
+		next.Hide(sc, refs)
+		left := append(next.MovedBirths(sc), next.ShownPersonal(sc)...)
+		hidden := slices.DeleteFunc(slices.Clone(refs), func(r schema.ColumnRef) bool { return slices.Contains(left, r) })
+		problems, err := worse(ctx, oneOff{cfg.dsn}, sc, from, next)
+		if err != nil || len(problems) > 0 {
+			return from, nil, err
+		}
+		return next, hidden, nil
+	}
+	pol := cfg.project.Policy
+	out, hidden, err := try(pol, refs)
+	if err != nil || len(hidden) > 0 {
+		return out, hidden, err
+	}
+	// One of them causes it, so go through them one by one.
+	for _, ref := range refs {
+		next, done, err := try(out, []schema.ColumnRef{ref})
+		if err != nil {
+			return nil, nil, err
+		}
+		out, hidden = next, append(hidden, done...)
+	}
+	return out, hidden, nil
 }
 
 func seedKey(sc *schema.Schema, s seed.Seed) (*schema.Table, []schema.Value, error) {

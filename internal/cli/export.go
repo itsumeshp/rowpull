@@ -180,13 +180,15 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 	}
 	warnEncrypted(res, sc, pol, v)
 	if pol != nil {
-		inSlice := func(r schema.ColumnRef) bool {
-			return slices.ContainsFunc(res.Tables, func(t slice.TableRows) bool { return t.Table == r.Table })
+		inSlice := func(refs []schema.ColumnRef) []schema.ColumnRef {
+			return slices.DeleteFunc(refs, func(r schema.ColumnRef) bool {
+				return !slices.ContainsFunc(res.Tables, func(t slice.TableRows) bool { return t.Table == r.Table })
+			})
 		}
-		moved := slices.DeleteFunc(pol.MovedBirths(sc), func(r schema.ColumnRef) bool { return !inSlice(r) })
-		warnBirths(moved, cfg, v)
+		warnOld(inSlice(pol.MovedBirths(sc)), inSlice(pol.ShownPersonal(sc)), cfg, v)
 	}
 	if len(open) > 0 {
+		v.flush() // Also what stops here was looked at.
 		return blocked(cfg, open, detail, command)
 	}
 	if pol != nil {
@@ -205,6 +207,7 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 			return runExport(ctx, cfg, env)
 		}
 		if err != nil {
+			v.flush()
 			return err
 		}
 	}

@@ -19,7 +19,7 @@ INSERT INTO members VALUES (7311, 'asha@example.test', 'Quimby')`
 const (
 	anyway      = "--allow-other-database"
 	whatToDo    = "What do you want to do?"
-	oldFile     = `{"version": 1, "tables": {"members": {"id": "keep", "email": "email", "nickname": "keep"}}}`
+	oldFile     = `{"version": 1, "tables": {"members": {"id": "keep", "email": "email", "nickname": ` + shownKeep + `}}}`
 	membersSeed = "members:7311"
 )
 
@@ -131,7 +131,7 @@ func TestThisOnceWithNewDecisions(t *testing.T) {
 	}{"answer": {down + enter, nil}, "flag": {"", []string{anyway}}} {
 		p, _ := twoProjects(t)
 		own := p.file().Databases[0]
-		p.put(strings.Replace(p.text(), `, "nickname": "keep"`, "", 1))
+		p.put(strings.Replace(p.text(), `, "nickname": `+shownKeep, "", 1))
 		steps := []step{{text: question, keys: enter}}
 		if tt.keys != "" {
 			steps = append([]step{{text: whatToDo, keys: tt.keys}}, steps...)
@@ -149,7 +149,7 @@ func TestThisOnceWithNewDecisions(t *testing.T) {
 func TestAlwaysSurvivesACancel(t *testing.T) {
 	p, other := twoProjects(t)
 	own := p.file().Databases[0]
-	p.put(strings.Replace(p.text(), `, "nickname": "keep"`, "", 1))
+	p.put(strings.Replace(p.text(), `, "nickname": `+shownKeep, "", 1))
 	in := press(step{text: whatToDo, keys: down + down + enter}, step{text: question, keys: esc})
 	expect(t, p.run(in, membersSeed), cli.ExitFailure, "saved in rowpull.json", "Cancelled.")
 	p.wantDatabases(own, other)

@@ -118,6 +118,11 @@ func runPolicy(ctx context.Context, cfg settings, env Env) error {
 				return err
 			}
 		}
+		for _, ref := range p.ShownPersonal(sc) {
+			if _, err := fmt.Fprintf(stdout, "warning: %s looks personal, but is copied as it is. %s\n", ref, markAdvice); err != nil {
+				return err
+			}
+		}
 	}
 	for _, problem := range problems {
 		if _, err := fmt.Fprintln(stdout, problem); err != nil {
