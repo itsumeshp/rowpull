@@ -175,8 +175,13 @@ func suggestGroup(before mask.Decisions, group []schema.ColumnRef) mask.Decision
 		d = found[0]
 	default:
 		emails, ips := 0, 0
+		rows := slices.ContainsFunc(group, namedID)
 		for _, ref := range group {
-			switch keyTopicOf(ref) {
+			topic := keyTopicOf(ref)
+			if rows && idOfPerson(ref.Column()) != "" {
+				topic = "" // An email_id that refers to emails.id is the number of a row.
+			}
+			switch topic {
 			case "":
 			case "unsure":
 				return review
@@ -268,7 +273,7 @@ func suggest(ref schema.ColumnRef) mask.Decision {
 // birthMasks hides a date of birth. It is never only moved: with the dates of all other
 // rows moved by the same distance, one known date would give it away.
 func birthMasks(c schema.Column) []mask.Decision {
-	words := schema.Words(c.Name)
+	words := nameWords(c.Name)
 	last := words[len(words)-1]
 	null := mask.Decision{Action: mask.Null}
 	fixed := func(v string) []mask.Decision { return []mask.Decision{null, {Action: mask.Fixed, Value: v}} }
@@ -329,7 +334,7 @@ var topics = []struct {
 	{"identifier", "mac address, mac, device id, imei, user agent"},
 	{"secret", "password, passwd, pwd, passcode, secret, token, api key, private key, access key, otp, pin, cvv, cvc, " +
 		"session, cookie, signature, salt, hash, recovery code, recovery codes, credential, credentials, auth"},
-	{"phone", "phone, telephone, tel, mobile, cell, cellphone, msisdn, whatsapp, fax"},
+	{"phone", "phone, telephone, tel, mobile, cell, cellphone, msisdn, whatsapp, fax, contact no, contact number"},
 	{"birth", "dob, birth, birthday, birthdate, born, dateofbirth, nacimiento, nascimento, naissance, nascita, geburtsdatum, geburtstag, geboortedatum"},
 	{"identifier", "ssn, social security, passport, national id, aadhaar, aadhar, pan, tax id, tin, vat id, vat number, gstin, " +
 		"iban, bic, swift, account no, account number, bank account, routing number, card, card number, license, licence, " +
@@ -348,7 +353,7 @@ var topics = []struct {
 // topicOf says why a column name looks sensitive, or returns "".
 func topicOf(ref schema.ColumnRef) string {
 	c := ref.Column()
-	words := schema.Words(c.Name)
+	words := nameWords(c.Name)
 	if c.Kind == schema.KindInt && len(words) > 2 && words[0] == "number" && words[1] == "of" {
 		words = words[2:] // number_of_views is a count, the same as view_count.
 	}
@@ -388,7 +393,7 @@ func topicOf(ref schema.ColumnRef) string {
 // be a company, but a mask that is not needed does no harm.
 func hasContact(t *schema.Table) bool {
 	return slices.ContainsFunc(t.Columns, func(c schema.Column) bool {
-		words := schema.Words(c.Name)
+		words := nameWords(c.Name)
 		// The name must end with the topic: email_subject is no address.
 		is := func(topic string) bool {
 			padded := " " + strings.Join(words, " ")
@@ -410,10 +415,14 @@ func hasContact(t *schema.Table) bool {
 
 // keyTopicOf is topicOf for keys and for columns with relations. There, words
 // such as "code" are normal, and address_id is the number of an address and not
-// an address. National_id and the like are still sensitive.
+// an address. National_id and the like are still sensitive, and so is an email_id
+// that has room for an address.
 func keyTopicOf(ref schema.ColumnRef) string {
 	c := ref.Column()
-	words := schema.Words(c.Name)
+	if topic := idOfPerson(c); topic != "" {
+		return topic
+	}
+	words := nameWords(c.Name)
 	padded := " " + strings.Join(words, " ") + " "
 	isID := len(words) > 0 && slices.Contains([]string{"id", "uuid", "guid", "ulid"}, words[len(words)-1])
 	for _, group := range topics {

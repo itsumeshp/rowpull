@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -261,4 +262,37 @@ func TestBinaryKeyHints(t *testing.T) {
 		}
 	}
 	expect(t, p.run(press(), "parts:device=zz,no=1"), cli.ExitFailure, "select concat('0x', hex(`device`)) as `device`, `no` from `parts` limit 10;")
+}
+
+// Enter hides phone numbers and addresses also if their columns have joined or numbered
+// names, and rows that such a column links stay linked.
+func TestJoinedAndNumberedNamesAreHidden(t *testing.T) {
+	needMySQL(t)
+	name, _ := newDatabase(t, `
+		CREATE TABLE subscribers (email_id VARCHAR(190) PRIMARY KEY, plan INT NOT NULL);
+		CREATE TABLE orders (id INT PRIMARY KEY, email_id VARCHAR(190) NOT NULL, phone1 BIGINT NOT NULL, mobileno BIGINT NOT NULL, phonenumber VARCHAR(20) NOT NULL,
+			total DECIMAL(10,2) NOT NULL, quantity2 INT NOT NULL, FOREIGN KEY (email_id) REFERENCES subscribers (email_id));
+		INSERT INTO subscribers VALUES ('ap.1991@example.test', 3);
+		INSERT INTO orders VALUES (48213, 'ap.1991@example.test', 919812345670, 919812345671, '+1 555 0100 501', 120.43, 77);`)
+	p := newProjectDir(t, name)
+	expect(t, p.run(answer(enter), "orders:48213"), cli.ExitOK, "DONE")
+	data, err := os.ReadFile(filepath.Join(p.dir, "orders-48213.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := string(data)
+	for _, original := range []string{"ap.1991", "9198123456", "0100 501"} {
+		if strings.Contains(sql, original) {
+			t.Errorf("the copy holds %s:\n%s", original, sql)
+		}
+	}
+	for _, visible := range []string{"48213", "120.43", "77"} {
+		if !strings.Contains(sql, visible) {
+			t.Errorf("the copy lost %s:\n%s", visible, sql)
+		}
+	}
+	emails := regexp.MustCompile(`u\w+@example\.test`).FindAllString(sql, -1)
+	if len(emails) != 2 || emails[0] != emails[1] {
+		t.Errorf("the order and its subscriber are not linked: %v", emails)
+	}
 }
