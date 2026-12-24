@@ -173,6 +173,12 @@ func readDecision(value any) (mask.Decision, error) {
 				return d, errors.New(`"allow_leftovers" must be true or false`)
 			}
 			d.AllowLeftovers = allow
+		case "personal":
+			personal, ok := f.value.(bool)
+			if !ok {
+				return d, errors.New(`"personal" must be true or false`)
+			}
+			d.Personal = personal
 		default:
 			return d, fmt.Errorf("unknown field %q", f.name)
 		}
@@ -188,6 +194,9 @@ func readDecision(value any) (mask.Decision, error) {
 	}
 	if seen["allow_leftovers"] && d.Action != mask.Keep {
 		return d, errors.New(`"allow_leftovers" is only allowed for keep`)
+	}
+	if seen["personal"] && d.Action != mask.Keep {
+		return d, errors.New(`"personal" is only allowed for keep`)
 	}
 	if d.Action == mask.DateShift && !seen["max_days"] {
 		d.MaxDays = mask.DefaultShiftDays
@@ -277,11 +286,18 @@ func writeDecision(b *bytes.Buffer, d mask.Decision) error {
 	b.WriteString(": ")
 	switch d.Action {
 	case mask.Keep:
-		if d.AllowLeftovers {
-			b.WriteString(`{"action": "keep", "allow_leftovers": true}`)
-			return nil
+		if d == d.Plain() {
+			return quote(b, string(d.Action))
 		}
-		return quote(b, string(d.Action))
+		b.WriteString(`{"action": "keep"`)
+		if d.AllowLeftovers {
+			b.WriteString(`, "allow_leftovers": true`)
+		}
+		if d.Personal {
+			b.WriteString(`, "personal": true`)
+		}
+		b.WriteString("}")
+		return nil
 	case mask.Fixed:
 		b.WriteString(`{"action": "fixed", "value": `)
 		if err := quote(b, d.Value); err != nil {

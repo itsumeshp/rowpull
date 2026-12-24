@@ -234,7 +234,11 @@ func Listable(s *schema.Schema, t *schema.Table) bool {
 		return false
 	}
 	ref := schema.ColumnRef{Table: t, Col: t.Key[0]}
-	return !slices.ContainsFunc(append([]schema.ColumnRef{ref}, s.Groups()[ref]...), func(r schema.ColumnRef) bool { return keyTopicOf(r) != "" })
+	group := s.Groups()[ref]
+	if group == nil {
+		return ownTopic(ref) == ""
+	}
+	return !slices.ContainsFunc(group, func(r schema.ColumnRef) bool { return keyTopicOf(r) != "" })
 }
 
 var (
@@ -272,7 +276,7 @@ func Identifier(ref schema.ColumnRef) string {
 // the mask that suits it. Only related columns need a common one.
 func (p *Policy) Change(s *schema.Schema, refs []schema.ColumnRef, visible bool) (left []schema.ColumnRef) {
 	if visible {
-		p.Set(refs, mask.Decision{Action: mask.Keep})
+		p.Show(s, refs)
 		return nil
 	}
 	if len(refs) > 0 && s.Groups()[refs[0]] != nil {
@@ -284,15 +288,42 @@ func (p *Policy) Change(s *schema.Schema, refs []schema.ColumnRef, visible bool)
 	return left
 }
 
+// Show keeps the real values of columns that a person has chosen by name. Those that
+// look personal get a mark, so that nobody is warned or asked about them again.
+func (p *Policy) Show(s *schema.Schema, refs []schema.ColumnRef) {
+	sug := newSuggester(s, nil)
+	for _, ref := range refs {
+		d, _ := p.Decision(ref.Table.Name, ref.Column().Name)
+		// A mask never allows leftovers, so there is only something to keep for keep.
+		p.Set([]schema.ColumnRef{ref}, mask.Decision{Action: mask.Keep, AllowLeftovers: d.AllowLeftovers, Personal: d.Personal || sug.personal(ref)})
+	}
+}
+
 // MovedBirths lists dates of birth that are only moved. That was the default once. All
 // dates move together now, so it hides less than it seems to.
 func (p *Policy) MovedBirths(s *schema.Schema) []schema.ColumnRef {
+	return p.columns(s, func(ref schema.ColumnRef, d mask.Decision) bool {
+		return d.Action == mask.DateShift && topicOf(ref) == "birth"
+	})
+}
+
+// ShownPersonal lists columns that look personal and are kept, although a new policy
+// would hide them and nobody has marked them. Older versions missed some names.
+func (p *Policy) ShownPersonal(s *schema.Schema) []schema.ColumnRef {
+	sug := newSuggester(s, nil)
+	return p.columns(s, func(ref schema.ColumnRef, d mask.Decision) bool {
+		return d.Action == mask.Keep && !d.Personal && sug.personal(ref)
+	})
+}
+
+// columns lists the decided columns that match, in a fixed order.
+func (p *Policy) columns(s *schema.Schema, match func(schema.ColumnRef, mask.Decision) bool) []schema.ColumnRef {
 	resolved := p.resolve(s)
 	var out []schema.ColumnRef
 	for _, name := range s.TableNames() {
 		for i := range s.Tables[name].Columns {
 			ref := schema.ColumnRef{Table: s.Tables[name], Col: i}
-			if o := resolved[ref]; o.decided && o.decision.Action == mask.DateShift && topicOf(ref) == "birth" {
+			if o := resolved[ref]; o.decided && match(ref, o.decision) {
 				out = append(out, ref)
 			}
 		}
@@ -300,13 +331,21 @@ func (p *Policy) MovedBirths(s *schema.Schema) []schema.ColumnRef {
 	return out
 }
 
-// HideBirths gives these columns the mask that a new policy would have. A rule changes
-// as a whole. What no other mask fits stays as it is.
-func (p *Policy) HideBirths(s *schema.Schema, refs []schema.ColumnRef) {
+// Hide gives these columns the mask that a new policy would have. A rule changes as a
+// whole, and related columns change together. What no mask fits stays as it is.
+func (p *Policy) Hide(s *schema.Schema, refs []schema.ColumnRef) {
 	byRule := map[string][]schema.ColumnRef{}
 	resolved := p.resolve(s)
+	groups, sug := s.Groups(), newSuggester(s, nil)
 	for _, ref := range refs {
 		name := ref.Column().Name
+		if group := groups[ref]; group != nil {
+			if d := sug.suggest(ref); d.Masks() {
+				// A table that the policy does not list must stay new, so that somebody sees it.
+				p.Set(slices.DeleteFunc(slices.Clone(group), func(r schema.ColumnRef) bool { return p.Tables[r.Table.Name] == nil }), d)
+			}
+			continue
+		}
 		if resolved[ref].rule {
 			byRule[name] = append(byRule[name], ref)
 			continue
@@ -316,4 +355,10 @@ func (p *Policy) HideBirths(s *schema.Schema, refs []schema.ColumnRef) {
 	for _, name := range sortedKeys(byRule) {
 		p.AnswerMask(s, Question{Column: name, Refs: byRule[name], Rule: true})
 	}
+}
+
+// Changed lists the columns whose decision differs between two policies.
+func (p *Policy) Changed(s *schema.Schema, other *Policy) []schema.ColumnRef {
+	now := other.Decisions(s)
+	return p.columns(s, func(ref schema.ColumnRef, d mask.Decision) bool { return now[ref] != d })
 }

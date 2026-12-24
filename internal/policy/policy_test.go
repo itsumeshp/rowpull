@@ -218,7 +218,7 @@ func TestMovedBirths(t *testing.T) {
 	if fmt.Sprint(refs) != "[guests.date_of_birth staff.date_of_birth users.dob]" {
 		t.Fatalf("got %v", refs)
 	}
-	p.HideBirths(s, refs)
+	p.Hide(s, refs)
 	if left := p.MovedBirths(s); len(left) != 0 || p.Tables["users"]["created_at"] != moved || p.Tables["users"]["dob"].Action != mask.Null {
 		t.Errorf("left %v, %+v", left, p.Tables)
 	}

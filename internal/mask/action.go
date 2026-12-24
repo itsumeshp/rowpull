@@ -61,6 +61,15 @@ type Decision struct {
 	MaxDays int    // DateShift only.
 	// AllowLeftovers accepts originals of masked columns in a kept column.
 	AllowLeftovers bool // Keep only.
+	// Personal says that a person decided to show a column that looks personal.
+	Personal bool // Keep only.
+}
+
+// Plain returns the decision without what was accepted for one column only. Other
+// columns never inherit that.
+func (d Decision) Plain() Decision {
+	d.AllowLeftovers, d.Personal = false, false
+	return d
 }
 
 // Masks reports whether the decision changes values.

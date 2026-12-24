@@ -414,7 +414,7 @@ func TestTerminalScreens(t *testing.T) {
 	}
 }
 
-// Links without a table, and dates of birth from an older version.
+// Links without a table, and dates of birth and personal columns from older versions.
 func TestTerminalBilling(t *testing.T) {
 	for _, size := range []struct{ columns, rows int }{{80, 24}, {120, 40}} {
 		t.Run(fmt.Sprintf("%dx%d", size.columns, size.rows), func(t *testing.T) {
@@ -435,6 +435,24 @@ func TestTerminalBilling(t *testing.T) {
 			r.waitFor("Your decisions so far")
 			r.press(enter)
 			shot(p, "birth-dates-saved", r.end(0, "Next:"))
+
+			p = oldNames(t)
+			r = p.terminal(size.columns, size.rows, "init", "orders:48213")
+			shot(p, "shown-personal", r.waitFor("Esc cancel"))
+			r.press("d")
+			for _, column := range []string{"orders.mobileno", "profiles.accountnumber", "subscribers.email_id"} {
+				if screen := r.waitFor("Esc back"); !strings.Contains(screen, column) {
+					t.Errorf("no %s in the details:\n%s", column, screen)
+				}
+			}
+			r.press(esc)
+			r.waitFor("Hide them?")
+			r.press(down)
+			shot(p, "shown-personal-no", r.waitFor("nobody asks again"))
+			r.press("\x1b[H" + enter) // Home.
+			r.waitFor("Your decisions so far")
+			r.press(enter)
+			shot(p, "shown-personal-saved", r.end(0, "Next:"))
 		})
 	}
 }

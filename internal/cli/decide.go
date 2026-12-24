@@ -590,7 +590,7 @@ func (p *proposal) choose(ctx context.Context, cfg settings, env Env) (*policy.P
 	pol := p.hidden.Clone()
 	for i, t := range ticks {
 		if items[i].On { // Only these columns. The same name in a later table is not covered.
-			pol.Set(t.q.Refs, mask.Decision{Action: mask.Keep})
+			pol.Show(p.sc, t.q.Refs)
 		}
 	}
 	var links []relations.Finding
@@ -695,7 +695,8 @@ func settleLeftovers(ctx context.Context, cfg settings, env Env, sc *schema.Sche
 	default:
 		allowed := pol.Clone()
 		for _, f := range findings {
-			allowed.Set([]schema.ColumnRef{f.Column}, mask.Decision{Action: mask.Keep, AllowLeftovers: true})
+			d, _ := pol.Decision(f.Column.Table.Name, f.Column.Column().Name)
+			allowed.Set([]schema.ColumnRef{f.Column}, mask.Decision{Action: mask.Keep, AllowLeftovers: true, Personal: d.Personal})
 		}
 		cfg.project.Policy = allowed
 	}
