@@ -28,7 +28,7 @@ var (
 // such as countries. Both name and type must fit.
 func limitedSetting(ref schema.ColumnRef) bool {
 	c := ref.Column()
-	words := schema.Words(c.Name)
+	words := nameWords(c.Name)
 	if len(words) == 0 || slices.Contains(ref.Table.Key, ref.Col) {
 		return false
 	}
@@ -62,7 +62,7 @@ var referenceTables = strings.Fields("country countries currency currencies lang
 // about people, such as the languages that a user speaks, is left out.
 func referenceTable(t *schema.Table) bool {
 	return slices.Contains(referenceTables, strings.ToLower(t.Name)) && !slices.ContainsFunc(t.Columns, func(c schema.Column) bool {
-		words := schema.Words(c.Name)
+		words := nameWords(c.Name)
 		if len(words) > 0 && words[len(words)-1] == "code" {
 			return slices.ContainsFunc(words, schema.IsPerson) // A phone_code is the one of the country.
 		}
@@ -102,7 +102,7 @@ func TextSetting(ref schema.ColumnRef) bool {
 		slices.Contains(ref.Table.Key, ref.Col) || topicOf(ref) != "" {
 		return false
 	}
-	words := schema.Words(c.Name)
+	words := nameWords(c.Name)
 	if len(words) == 0 {
 		return false
 	}
@@ -115,7 +115,7 @@ func TextSetting(ref schema.ColumnRef) bool {
 		return true
 	case last == "state": // Of a person, or next to an address, it is a part of the address.
 		return !peopleTable(ref.Table) && !slices.ContainsFunc(ref.Table.Columns, func(c schema.Column) bool {
-			w := schema.Words(c.Name)
+			w := nameWords(c.Name)
 			return mentions(w, "address", "unsure") || slices.Contains(w, "country")
 		})
 	case last == "name" || last == "label":
@@ -127,7 +127,7 @@ func TextSetting(ref schema.ColumnRef) bool {
 // workingValue is a constant that hides a text and still works in most apps, where
 // "[redacted]" would be a broken link or an unknown time zone.
 func workingValue(c schema.Column) (string, bool) {
-	words := schema.Words(c.Name)
+	words := nameWords(c.Name)
 	if len(words) == 0 || c.Kind != schema.KindString || c.Enum != nil {
 		return "", false
 	}
@@ -155,7 +155,7 @@ func LooksPersonal(ref schema.ColumnRef) bool {
 	}
 	d := suggest(ref)
 	// A blood_type is personal, although it ends like the name of a setting.
-	return TopicFor(ref) == Personal || d.Masks() || mentions(schema.Words(ref.Column().Name), "unsure")
+	return TopicFor(ref) == Personal || d.Masks() || mentions(nameWords(ref.Column().Name), "unsure")
 }
 
 // Care says how much thought it takes to show the real values of columns.
@@ -255,7 +255,7 @@ func Identifier(ref schema.ColumnRef) string {
 	if c.Generated || c.Enum != nil || c.Kind != schema.KindString && c.DataType != "bigint" {
 		return ""
 	}
-	words := schema.Words(c.Name)
+	words := nameWords(c.Name)
 	if len(words) > 1 && slices.Contains(holders, words[0]) && !(words[0] == "contact" || words[0] == "user" && words[1] == "name") {
 		words = words[1:]
 	}

@@ -109,7 +109,7 @@ var (
 // is asked, never what the answer is.
 func TopicFor(ref schema.ColumnRef) Topic {
 	c := ref.Column()
-	words := schema.Words(c.Name)
+	words := nameWords(c.Name)
 	last := ""
 	if len(words) > 0 {
 		last = words[len(words)-1]
