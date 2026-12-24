@@ -16,6 +16,10 @@
 rowpull orders:48213
 ```
 
+<p align="center">
+  <img src=".github/demo.gif" width="800" alt="Demo in a terminal: rowpull finds 37 linked rows in 15 tables for one order, shows what it will hide, and writes orders-48213.sql">
+</p>
+
 ## Why
 
 A customer says the total of order 48213 is wrong. On your laptop everything works, because that order is not there.
