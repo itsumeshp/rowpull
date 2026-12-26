@@ -188,6 +188,10 @@ Decisions:
   tables called countries, currencies, languages, timezones or locales, unless such a
   table also has a column about people.
 
+  A new number, fixed list or link needs no question, unless its name looks personal. On a
+  terminal the next export or 'rowpull init' saves its decision and names the column.
+  Elsewhere it blocks.
+
   A column that looks personal and is kept gives a warning at every export, because older
   versions kept some of them without a question. If the real values are wanted, say so:
     "phone1": {"action": "keep", "personal": true}

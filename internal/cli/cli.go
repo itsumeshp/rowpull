@@ -71,7 +71,8 @@ type settings struct {
 	terminal   bool     // Somebody can read and answer.
 	headed     bool     // The header is on the screen.
 	pol        *policy.Policy
-	decided    bool         // The user has just answered.
+	decided    bool         // The open columns were settled just now.
+	answered   bool         // The user has just answered.
 	masker     *mask.Masker // Kept while questions are asked, so that examples stay true.
 }
 

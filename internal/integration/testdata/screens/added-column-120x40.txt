@@ -1,0 +1,16 @@
+
+  ROWPULL   shop → orders 48213
+
+  ! 1 new column is copied with its real values:
+      orders.loyalty_points
+    Saved in rowpull.json.
+
+  ✓ DONE   orders-48213.sql   1 row, 1 column hidden
+
+    Hidden is not anonymous. Visible columns are real and can still identify people.
+    Keep it out of git. Add this line to .gitignore: /orders-*.sql
+
+  Next: load it into your local database
+        rowpull orders:48213 --load
+  Change what is hidden:
+        rowpull init orders:48213

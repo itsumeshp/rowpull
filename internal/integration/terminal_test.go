@@ -436,6 +436,10 @@ func TestTerminalBilling(t *testing.T) {
 			r.press(enter)
 			shot(p, "birth-dates-saved", r.end(0, "Next:"))
 
+			p, db := newShop(t)
+			mustExec(t, db, additions[0].ddl)
+			shot(p, "added-column", p.terminal(size.columns, size.rows, "orders:48213").end(0, "Change what is hidden"))
+
 			p = oldNames(t)
 			r = p.terminal(size.columns, size.rows, "init", "orders:48213")
 			shot(p, "shown-personal", r.waitFor("Esc cancel"))
