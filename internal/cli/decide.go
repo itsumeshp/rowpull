@@ -71,7 +71,9 @@ type proposal struct {
 	unclear   []policy.Question
 	named     []policy.Question // Masked because of their name, for the first time.
 	stuck     []schema.ColumnRef
-	decisions mask.Decisions // Of hidden.
+	added     []schema.ColumnRef // Decided for the first time, and without a question.
+	changed   bool               // Something in base is not in the file yet.
+	decisions mask.Decisions     // Of hidden.
 	examples  [][2]string
 	lost      []relations.Finding // Links of the record that lead to no known table.
 	shared    []sharing           // Tables that have only a phone or an email in common.
@@ -97,16 +99,21 @@ func propose(ctx context.Context, cfg settings, env Env) (*proposal, error) {
 	p.sc = sc
 	p.base = cfg.project.Policy.Clone()
 	added := policy.MergeTables(sc, p.base, g.tables)
+	p.changed = len(added) > 0
 	// The type column of a link must stay readable, or the link is lost. A new file
 	// gets that from MergeTables, one from before the link was known does not.
 	current := p.base.Decisions(sc)
 	for _, r := range sc.Relations {
 		if ref := (schema.ColumnRef{Table: r.Child, Col: r.TypeCol}); r.Polymorphic() && current[ref].Action == mask.Review {
 			p.base.Set([]schema.ColumnRef{ref}, mask.Decision{Action: mask.Keep})
+			p.changed = true
 		}
 	}
 	p.unclear = p.base.Questions(sc, g.tables)
 	p.named = newlyMasked(sc, added)
+	if cfg.project.disk != nil {
+		p.added = newlyDecided(sc, cfg.project.Policy, p.base, p.named)
+	}
 	if p.hidden, p.stuck, err = hide(ctx, snap, sc, p.base, p.unclear); err != nil {
 		return nil, err
 	}
@@ -160,6 +167,33 @@ func hide(ctx context.Context, ev mask.Evaluator, sc *schema.Schema, base *polic
 		out, stuck = next, append(stuck, left...)
 	}
 	return out, stuck, nil
+}
+
+// newlyDecided lists the columns that only after has a final decision for,
+// excluding columns that named already asks about.
+func newlyDecided(sc *schema.Schema, before, after *policy.Policy, named []policy.Question) []schema.ColumnRef {
+	skip := map[schema.ColumnRef]bool{}
+	for _, q := range named {
+		for _, ref := range q.Refs {
+			skip[ref] = true
+		}
+	}
+	old, now := before.Decisions(sc), after.Decisions(sc)
+	final := func(d mask.Decision, ok bool) bool { return ok && d.Action != mask.Review }
+	var out []schema.ColumnRef
+	for _, name := range sc.TableNames() {
+		for i := range sc.Tables[name].Columns {
+			ref := schema.ColumnRef{Table: sc.Tables[name], Col: i}
+			if skip[ref] {
+				continue
+			}
+			was, had := old[ref]
+			if is, has := now[ref]; final(is, has) && !final(was, had) {
+				out = append(out, ref)
+			}
+		}
+	}
+	return out
 }
 
 // newlyMasked groups the masks that were chosen by name, so that somebody can
@@ -232,8 +266,9 @@ func example(original, masked *slice.Result, decisions mask.Decisions, action ma
 	return [2]string{}, false
 }
 
-// decide shows the proposal, asks one question, and stores the answer. asked is
-// false when every column has a decision already.
+// decide shows the proposal, asks one question, and stores the answer. asked is false
+// when there is nothing to ask. Then new columns such as numbers have their decision in
+// cfg.project, and it is up to the caller to save it and to show it.
 func decide(ctx context.Context, cfg settings, env Env) (p *proposal, asked bool, err error) {
 	v := newView(env, cfg.verbose)
 	done := v.busy("Following the links of this record")
@@ -243,7 +278,12 @@ func decide(ctx context.Context, cfg settings, env Env) (p *proposal, asked bool
 		return nil, false, err
 	}
 	if cfg.project.disk != nil && len(p.unclear)+len(p.named)+len(p.links)+len(p.stuck) == 0 {
-		return p, false, nil // Only 'rowpull init' can get here.
+		pol, err := p.offerAdded(ctx, cfg, env, p.hidden)
+		if err != nil {
+			return nil, false, err
+		}
+		cfg.project.Policy, p.decisions = pol, pol.Decisions(p.sc)
+		return p, false, nil
 	}
 	page := func() []ui.Line {
 		columns, rows := env.UI.Size()
@@ -325,8 +365,76 @@ func decide(ctx context.Context, cfg settings, env Env) (p *proposal, asked bool
 		} else if len(problems) > 0 {
 			return nil, false, fmt.Errorf("these choices do not fit together, nothing was saved:\n  %s", strings.Join(problems, "\n  "))
 		}
+		if pol, err = p.offerAdded(ctx, cfg, env, pol); err != nil {
+			return nil, false, err
+		}
+		p.decisions = pol.Decisions(p.sc)
 		return p, true, p.store(ctx, cfg, env, pol, rel)
 	}
+}
+
+// offerAdded asks about new columns that look personal and would be copied as they are,
+// because they are linked to a column that somebody has decided to show.
+func (p *proposal) offerAdded(ctx context.Context, cfg settings, env Env, pol *policy.Policy) (*policy.Policy, error) {
+	personal := func(pol *policy.Policy) []schema.ColumnRef {
+		return slices.DeleteFunc(pol.ShownPersonal(p.sc), func(r schema.ColumnRef) bool { return !slices.Contains(p.added, r) })
+	}
+	refs := personal(pol)
+	if len(refs) == 0 {
+		return pol, nil
+	}
+	trial, file := *cfg.project, *cfg.project.File
+	file.Policy, trial.File = pol, &file
+	cfg.project = &trial
+	if _, err := offerShown(ctx, cfg, env, p.sc, refs); err != nil {
+		return nil, err
+	}
+	if left := personal(file.Policy); len(left) > 0 {
+		text := shownText(left)
+		return nil, &stop{what: text, why: "No mask fits, so nothing was saved. Decide in " + cfg.project.name + ": " + markAdvice, plain: errors.New(text + " No mask fits, so nothing was saved")}
+	}
+	return file.Policy, nil
+}
+
+// news names the new columns that were decided without a question.
+func (p *proposal) news(env Env) []ui.Line {
+	const most = 10
+	var visible, hidden []string
+	for _, ref := range p.added {
+		if p.decisions[ref].Masks() {
+			hidden = append(hidden, ref.String())
+		} else {
+			visible = append(visible, ref.String())
+		}
+	}
+	columns, _ := env.UI.Size()
+	var out []ui.Line
+	for _, group := range []struct {
+		names     []string
+		one, many string
+	}{
+		{visible, "is copied with its real values", "are copied with their real values"},
+		{hidden, "is hidden, because of an earlier decision", "are hidden, because of earlier decisions"},
+	} {
+		n := len(group.names)
+		if n == 0 {
+			continue
+		}
+		text := group.many
+		if n == 1 {
+			text = group.one
+		}
+		out = append(append(out, nil), newView(env, false).marked(ui.Warn, "!", count(n, "new column")+" "+text+":")...)
+		for _, name := range group.names[:min(most, n)] {
+			for _, line := range wrapped(name, columns-2) {
+				out = append(out, append(ui.L("  "), line...))
+			}
+		}
+		if n > most {
+			out = append(out, ui.S(ui.Dim, "      + "+count(n-most, "more column")))
+		}
+	}
+	return out
 }
 
 func (p *proposal) keepDates(pol *policy.Policy) {

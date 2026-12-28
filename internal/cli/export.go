@@ -22,6 +22,7 @@ import (
 	"github.com/itsumeshp/rowpull/internal/schema"
 	"github.com/itsumeshp/rowpull/internal/seed"
 	"github.com/itsumeshp/rowpull/internal/slice"
+	"github.com/itsumeshp/rowpull/internal/ui"
 )
 
 // shownOpen is the number of undecided columns that a short report names.
@@ -132,10 +133,23 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 	if len(open) > 0 && cfg.usesProject() && env.UI != nil && !cfg.dryRun && !cfg.decided {
 		closeSource()
 		working()
-		if _, _, err := decide(ctx, cfg, env); err != nil {
+		p, asked, err := decide(ctx, cfg, env)
+		if err != nil {
 			return err
 		}
-		cfg.decided = true
+		if !asked && p.changed {
+			if err := cfg.saveProject(env); err != nil {
+				return err
+			}
+		}
+		if len(p.added) > 0 {
+			lines := p.news(env)
+			if !asked {
+				lines = append(lines, ui.S(ui.Dim, "    Saved in "+cfg.project.name+"."))
+			}
+			env.UI.Print(lines...)
+		}
+		cfg.decided, cfg.answered = true, asked
 		return runExport(ctx, cfg, env)
 	}
 

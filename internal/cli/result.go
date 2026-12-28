@@ -46,7 +46,7 @@ func showDone(cfg settings, env Env, v *view, res *slice.Result, decisions mask.
 	env.UI.Print(nil)
 	env.UI.PrintWhole(ui.Line{{Style: ui.Good, Text: "  ✓ DONE   "}, {Style: ui.Accent, Text: name}, {Text: "   " + summary(res, decisions)}})
 	v.limits(res, policy)
-	if cfg.decided {
+	if cfg.answered {
 		v.aside("Your choices are saved in " + cfg.project.name + ". The next export asks nothing.")
 	}
 	if path != "" && cfg.out == "" {

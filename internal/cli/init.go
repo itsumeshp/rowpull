@@ -57,6 +57,7 @@ func runSetup(ctx context.Context, cfg settings, env Env) error {
 			return err
 		}
 		cfg.showHeader(env)
+		initial := cfg.project.Policy.Clone()
 		older, err := offerHiding(ctx, cfg, env)
 		if err != nil {
 			return err
@@ -67,16 +68,27 @@ func runSetup(ctx context.Context, cfg settings, env Env) error {
 			return err
 		}
 		saved := ""
-		if !asked { // Everything has a decision, so this is about changing one.
+		if !asked { // Nothing to ask, so this is about changing a decision.
+			env.UI.Print(p.news(env)...)
 			n, err := p.review(ctx, cfg, env)
 			if err != nil {
 				return err
 			}
-			saved = "   " + count(n+older, "decision") + " changed"
-			if cfg.project.database != "" || older > 0 { // Nothing else was saved.
+			changed := countChanged(initial, cfg.project.Policy, p)
+			saved = "   " + count(changed, "decision") + " changed"
+			if len(p.added) > 0 {
+				saved = "   " + count(len(p.added), "decision") + " added, " + count(changed, "decision") + " changed"
+			}
+			if n == 0 && (cfg.project.database != "" || older > 0 || p.changed) { // Nothing else was saved.
 				if err := cfg.saveProject(env); err != nil {
 					return err
 				}
+			}
+		} else if len(p.added) > 0 {
+			env.UI.Print(p.news(env)...)
+			saved = "   " + count(len(p.added), "decision") + " added"
+			if changed := len(initial.Changed(p.sc, cfg.project.Policy)); changed > 0 {
+				saved += ", " + count(changed, "decision") + " changed"
 			}
 		}
 		env.UI.Print(nil, ui.Line{{Style: ui.Good, Text: "  ✓ SAVED   "}, {Style: ui.Accent, Text: name}, {Text: saved}}, nil)
@@ -104,6 +116,19 @@ func runSetup(ctx context.Context, cfg settings, env Env) error {
 		return err
 	}
 	return reportSetup(cfg, env, g, added)
+}
+
+// countChanged returns the net number of existing decisions changed from initial, plus
+// any newly added decisions that were then changed in review.
+func countChanged(initial, current *policy.Policy, p *proposal) int {
+	changed := len(initial.Changed(p.sc, current))
+	now := current.Decisions(p.sc)
+	for _, ref := range p.added {
+		if now[ref] != p.decisions[ref] {
+			changed++
+		}
+	}
+	return changed
 }
 
 func (c settings) initCommand() string {
@@ -304,7 +329,7 @@ func offerHiding(ctx context.Context, cfg settings, env Env) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	shown, err := offerShown(ctx, cfg, env, sc)
+	shown, err := offerShown(ctx, cfg, env, sc, cfg.project.Policy.ShownPersonal(sc))
 	return births + shown, err
 }
 
@@ -329,11 +354,11 @@ func offerBirths(ctx context.Context, cfg settings, env Env, sc *schema.Schema) 
 	return len(pol.Changed(sc, hidden)), nil
 }
 
-// offerShown asks about personal columns that are copied as they are. A no is stored as
+// offerShown asks about these personal columns, which are copied as they are. A no is stored as
 // well, so that nobody is asked again.
-func offerShown(ctx context.Context, cfg settings, env Env, sc *schema.Schema) (int, error) {
+func offerShown(ctx context.Context, cfg settings, env Env, sc *schema.Schema, refs []schema.ColumnRef) (int, error) {
 	pol := cfg.project.Policy
-	hidden, shown, err := hideOld(ctx, cfg, env, sc, pol.ShownPersonal(sc))
+	hidden, shown, err := hideOld(ctx, cfg, env, sc, refs)
 	if err != nil || len(shown) == 0 {
 		return 0, err
 	}
