@@ -348,6 +348,35 @@ func TestKeyTypes(t *testing.T) {
 	}
 }
 
+// Out-of-range key values (such as 1.0000 for DECIMAL(4,4), or NaN for DOUBLE)
+// must never clamp or error into matching another row.
+func TestOutOfRangeKeysDoNotClamp(t *testing.T) {
+	needMySQL(t)
+	src, _ := newDatabase(t, `
+		CREATE TABLE decs (k DECIMAL(4,4) NOT NULL PRIMARY KEY);
+		CREATE TABLE flts (k DOUBLE NOT NULL PRIMARY KEY);
+		INSERT INTO decs VALUES (0.9999);
+		INSERT INTO flts VALUES (1);`)
+
+	for _, tt := range []struct {
+		seed string
+		want string
+	}{
+		{"decs:1.0000", "no row in decs has the given key"},
+		{"decs:-1.0000", "no row in decs has the given key"},
+		{"flts:NaN", "no row in flts has the given key"},
+		{"flts:Inf", "no row in flts has the given key"},
+	} {
+		out := rowpull(t, src, tt.seed)
+		if out.code != cli.ExitFailure || out.stdout != "" || !strings.Contains(out.stderr, tt.want) {
+			t.Errorf("%s: code %d, stdout %q, stderr %q", tt.seed, out.code, out.stdout, out.stderr)
+		}
+	}
+	if out := pull(t, src, "decs:0.9999"); !strings.Contains(out.stdout, "0.9999") {
+		t.Errorf("valid boundary decimal did not match:\n%s", out.stdout)
+	}
+}
+
 func TestKeylessAndForeignTables(t *testing.T) {
 	needMySQL(t)
 	other, _ := newDatabase(t, "CREATE TABLE far (id INT PRIMARY KEY); INSERT INTO far VALUES (1)")

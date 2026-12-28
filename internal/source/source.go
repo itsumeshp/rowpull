@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -332,7 +333,7 @@ func bind(c schema.Column, v schema.Value) (any, bool) {
 		return nil, false
 	case schema.KindFloat:
 		f, err := strconv.ParseFloat(v.Data, 64)
-		return f, err == nil
+		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 	case schema.KindDecimal:
 		r, ok := new(big.Rat).SetString(v.Data)
 		if !ok {
@@ -341,8 +342,8 @@ func bind(c schema.Column, v schema.Value) (any, bool) {
 		// CAST would round or clamp a value that does not fit.
 		text := r.FloatString(c.Scale)
 		back, ok := new(big.Rat).SetString(text)
-		digits := len(strings.Trim(strings.SplitN(text, ".", 2)[0], "-"))
-		return text, ok && back.Cmp(r) == 0 && digits <= max(1, c.Precision-c.Scale)
+		whole := strings.TrimLeft(strings.TrimPrefix(strings.SplitN(text, ".", 2)[0], "-"), "0")
+		return text, ok && back.Cmp(r) == 0 && len(whole) <= c.Precision-c.Scale
 	case schema.KindBinary:
 		return fmt.Sprintf("%X", v.Data), true
 	case schema.KindString, schema.KindTemporal:
