@@ -62,6 +62,7 @@ const helpFlags = `Commands:
   rowpull policy check                 fail unless every column is decided (for CI)
   rowpull policy init --policy FILE    add undecided columns to a separate policy file
   rowpull relations suggest            print possible relations and a draft
+  rowpull update --check               look for a new version, and install nothing
   rowpull --version                    print the version
 
 Seed:
@@ -273,6 +274,11 @@ What the source server sees:
   - Kept columns that share one CHECK constraint, generated column or indexed
     expression with a masked column. MySQL needs both to check the masked row.
   Masked values are sent for these checks and for unique indexes.
+
+Update check: on a terminal, a released rowpull asks github.com for its latest version, at
+most once a day. It sends nothing about you or your database, but GitHub sees your IP
+address, as for any visit. It never installs anything. Scripts and CI do not ask. To
+switch it off, set ROWPULL_NO_UPDATE_CHECK=1.
 
 The source is only read, in one consistent snapshot. Status and warnings go to stderr.
 `

@@ -57,6 +57,8 @@ mkdir -p ~/.local/bin && mv rowpull ~/.local/bin/
 go install github.com/itsumeshp/rowpull/cmd/rowpull@latest
 ```
 
+**Updates:** rowpull tells you when a new version is out. To update, install it again the same way. Your `rowpull.json` files stay as they are.
+
 ## Quick start
 
 **1. Say where the data is.** Use a database user that can only read.
@@ -114,6 +116,7 @@ It shows where it will write and asks first. It never deletes a row.
 | `rowpull orders:48213 --load` | Puts the record into your local database |
 | `rowpull orders:48213 --dry-run` | Only shows what would be copied and hidden |
 | `rowpull init orders:48213` | Changes what is hidden |
+| `rowpull update --check` | Looks for a new version, installs nothing |
 | `rowpull help` | Shows everything else |
 
 Your answers are saved in `rowpull.json`, so the next run does not ask again. The file holds no data and no password. Commit it, and your team hides the same columns. Do not commit the `.sql` files.
@@ -136,6 +139,12 @@ Your answers are saved in `rowpull.json`, so the next run does not ask again. Th
 <summary><b>Does it change my production database?</b></summary>
 
 No. It only reads the source, in one read-only transaction. Your server's query log can contain the id you typed and the keys that were used to find related rows. `rowpull help safety` lists exactly what the server sees.
+</details>
+
+<details>
+<summary><b>Does it connect to the internet?</b></summary>
+
+Only to look for a new version. On a terminal it asks github.com at most once a day, and sends nothing about you or your database. GitHub sees your IP address, as for any visit. Scripts and CI do not ask. To switch it off, set `ROWPULL_NO_UPDATE_CHECK=1`.
 </details>
 
 <details>

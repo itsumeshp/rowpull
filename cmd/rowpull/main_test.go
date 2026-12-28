@@ -34,3 +34,21 @@ func TestReleaseBuild(t *testing.T) {
 		t.Errorf("got %q, %v", out, err)
 	}
 }
+
+func TestWantsNotice(t *testing.T) {
+	for _, tt := range []struct {
+		variable string
+		terminal bool
+		want     bool
+	}{{"", true, true}, {"", false, false}, {"CI", true, false}, {"ROWPULL_NO_UPDATE_CHECK", true, false}} {
+		getenv := func(name string) string {
+			if name == tt.variable {
+				return "1"
+			}
+			return ""
+		}
+		if got := wantsNotice(getenv, tt.terminal); got != tt.want {
+			t.Errorf("wantsNotice(%q, %v) = %v", tt.variable, tt.terminal, got)
+		}
+	}
+}
