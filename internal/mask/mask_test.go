@@ -317,6 +317,33 @@ func TestCompatible(t *testing.T) {
 	}
 }
 
+func TestAloneInUniqueCaseAndEmptyExpr(t *testing.T) {
+	table := &schema.Table{
+		Name: "users",
+		Columns: []schema.Column{
+			0: {Name: "id", DataType: "int", Kind: schema.KindInt},
+			1: {Name: "Email", DataType: "varchar", Kind: schema.KindString, Length: 80},
+			2: {Name: "note", DataType: "varchar", Kind: schema.KindString, Length: 80},
+			3: {Name: "GenOne", DataType: "varchar", Kind: schema.KindString, Length: 80, Generated: true, Expr: "lower(`email`)"},
+		},
+		Uniques: []schema.Index{
+			{Name: "PRIMARY", Parts: []schema.IndexPart{{Col: 0}}},
+			{Name: "ux_gen", Parts: []schema.IndexPart{{Expr: "left(`genone`, 10)"}}},
+			{Name: "ux_const", Parts: []schema.IndexPart{{Expr: "1"}}},
+		},
+	}
+	// Email is the sole stored column behind ux_gen, even through mixed-case names.
+	for _, d := range []Decision{{Action: Redact}, {Action: Fixed, Value: "a@example.test"}} {
+		if err := Compatible(table, 1, d); err == nil || !strings.Contains(err.Error(), "unique index ux_gen") {
+			t.Errorf("Email with %+v: got %v, want unique index ux_gen error", d, err)
+		}
+		// Unrelated columns must not be blocked by ux_gen or columnless ux_const.
+		if err := Compatible(table, 2, d); err != nil {
+			t.Errorf("note with %+v: unexpected error %v", d, err)
+		}
+	}
+}
+
 // noEval fails the test when masking sends anything although nothing has to be
 // verified.
 type noEval struct{ t *testing.T }

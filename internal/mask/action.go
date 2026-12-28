@@ -175,13 +175,17 @@ func Compatible(t *schema.Table, col int, d Decision) error {
 // aloneInUnique finds a unique index that depends on this column only.
 func aloneInUnique(t *schema.Table, col int) (string, bool) {
 	for _, idx := range t.Uniques {
-		alone := true
+		used, other := false, false
 		for _, p := range idx.Parts {
 			for _, c := range t.ColumnsIn(partSource(t, p)) {
-				alone = alone && c == col
+				if c == col {
+					used = true
+				} else {
+					other = true
+				}
 			}
 		}
-		if alone {
+		if used && !other {
 			return idx.Name, true
 		}
 	}
