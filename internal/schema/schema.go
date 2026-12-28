@@ -195,13 +195,26 @@ func (t *Table) ColumnNames(cols []int) []string {
 }
 
 // Expand replaces generated columns in an expression by their own expressions,
-// until only stored columns are left. A generated column can only use generated
-// columns that come before it, so one pass from the end is enough.
+// until only stored columns are left. Bound the passes by the column count so a
+// cyclic test table cannot loop forever.
 func (t *Table) Expand(expr string) string {
-	for i := len(t.Columns) - 1; i >= 0; i-- {
-		if c := t.Columns[i]; c.Generated {
-			expr = strings.ReplaceAll(expr, QuoteIdent(c.Name), "("+c.Expr+")")
+	for range len(t.Columns) {
+		var b strings.Builder
+		last := 0
+		scanIdents(expr, func(start, end int, name string) {
+			if i, ok := t.ColumnIndex(name); ok && t.Columns[i].Generated {
+				b.WriteString(expr[last:start])
+				b.WriteByte('(')
+				b.WriteString(t.Columns[i].Expr)
+				b.WriteByte(')')
+				last = end
+			}
+		})
+		if last == 0 {
+			break
 		}
+		b.WriteString(expr[last:])
+		expr = b.String()
 	}
 	return expr
 }
@@ -209,12 +222,67 @@ func (t *Table) Expand(expr string) string {
 // ColumnsIn returns the stored columns that an expanded expression mentions.
 func (t *Table) ColumnsIn(expr string) []int {
 	var out []int
-	for i, c := range t.Columns {
-		if !c.Generated && strings.Contains(expr, QuoteIdent(c.Name)) {
+	seen := make([]bool, len(t.Columns))
+	scanIdents(expr, func(_, _ int, name string) {
+		if i, ok := t.ColumnIndex(name); ok && !t.Columns[i].Generated && !seen[i] {
+			seen[i] = true
 			out = append(out, i)
 		}
-	}
+	})
+	slices.Sort(out)
 	return out
+}
+
+// scanIdents calls visit for each backtick-quoted identifier in expr, skipping
+// single- and double-quoted string literals. start and end are the byte offsets
+// of the quoted identifier including its backticks.
+func scanIdents(expr string, visit func(start, end int, name string)) {
+	for i := 0; i < len(expr); {
+		switch expr[i] {
+		case '\'', '"':
+			quote := expr[i]
+			i++
+			for i < len(expr) {
+				if expr[i] == '\\' {
+					i += 2
+					continue
+				}
+				if expr[i] == quote {
+					i++
+					if i < len(expr) && expr[i] == quote {
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+		case '`':
+			start := i
+			i++
+			var name strings.Builder
+			closed := false
+			for i < len(expr) {
+				if expr[i] == '`' {
+					i++
+					if i < len(expr) && expr[i] == '`' {
+						name.WriteByte('`')
+						i++
+						continue
+					}
+					closed = true
+					break
+				}
+				name.WriteByte(expr[i])
+				i++
+			}
+			if closed {
+				visit(start, i, name.String())
+			}
+		default:
+			i++
+		}
+	}
 }
 
 // Relation is a reference from child columns to parent columns.

@@ -501,3 +501,68 @@ func TestMasksThatCannotLoad(t *testing.T) {
 		})
 	}
 }
+
+func TestMixedCaseColumnExpressions(t *testing.T) {
+	needMySQL(t)
+	const ddl = `CREATE TABLE top (id INT PRIMARY KEY);
+		CREATE TABLE t (
+			id INT AUTO_INCREMENT PRIMARY KEY,
+			top_id INT DEFAULT 1,
+			Email VARCHAR(80) NOT NULL,
+			FullName VARCHAR(80) NOT NULL,
+			Note VARCHAR(80) NOT NULL,
+			GenOne VARCHAR(80) AS (CONCAT('g', ` + "`fullname`" + `)) VIRTUAL,
+			GenTwo CHAR(5) AS (UPPER(` + "`genone`" + `)) VIRTUAL,
+			FOREIGN KEY (top_id) REFERENCES top (id),
+			UNIQUE KEY fx ((LEFT(` + "`email`" + `, 1))),
+			CONSTRAINT mails CHECK (` + "`email`" + ` LIKE '%@corp.test')
+		)`
+	src, db := newDatabase(t, ddl)
+	mustExec(t, db, "INSERT INTO top VALUES (1); INSERT INTO t (Email, FullName, Note) VALUES ('a@corp.test', 'Ann', 'private 1'), ('b@corp.test', 'Bob', 'private 2')")
+
+	for _, tt := range []struct {
+		name   string
+		policy string
+		want   string
+	}{
+		{
+			"check constraint on mixed-case column",
+			`{"version": 1, "tables": {"top": {"id": "keep"}, "t": {"id": "keep", "top_id": "keep", "Email": "email", "FullName": "keep", "Note": "redact"}}}`,
+			"CHECK constraint mails",
+		},
+		{
+			"generated column too long through chained mixed-case column",
+			`{"version": 1, "tables": {"top": {"id": "keep"}, "t": {"id": "keep", "top_id": "keep", "Email": "keep", "FullName": "hash", "Note": "redact"}}}`,
+			"generated column GenTwo too long",
+		},
+		{
+			"constant mask on mixed-case functional unique index",
+			`{"version": 1, "tables": {"top": {"id": "keep"}, "t": {"id": "keep", "top_id": "keep", "Email": "redact", "FullName": "keep", "Note": "keep"}}}`,
+			"unique index fx",
+		},
+		{
+			"unrelated column can use constant mask",
+			`{"version": 1, "tables": {"top": {"id": "keep"}, "t": {"id": "keep", "top_id": "keep", "Email": "keep", "FullName": "keep", "Note": "redact"}}}`,
+			"",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pol := writeFile(t, "p.json", []byte(tt.policy))
+			out := command(t, src, stableKey, "top:1", "--policy", pol)
+			if tt.want != "" {
+				if out.code != cli.ExitFailure || out.stdout != "" || !strings.Contains(out.stderr, tt.want) {
+					t.Errorf("code %d, stdout %q, stderr %q, want %q", out.code, out.stdout, out.stderr, tt.want)
+				}
+				return
+			}
+			if out.code != cli.ExitOK {
+				t.Fatalf("code %d, stderr %q", out.code, out.stderr)
+			}
+			_, target := newDatabase(t, ddl)
+			mustExec(t, target, out.stdout)
+			if n := number(t, target, "SELECT COUNT(*) FROM t WHERE Note = '[redacted]'"); n != 2 {
+				t.Errorf("loaded %d redacted rows, want 2", n)
+			}
+		})
+	}
+}
