@@ -109,9 +109,11 @@ func propose(ctx context.Context, cfg settings, env Env) (*proposal, error) {
 			p.changed = true
 		}
 	}
-	p.added = newlyDecided(sc, cfg.project.Policy, p.base)
 	p.unclear = p.base.Questions(sc, g.tables)
 	p.named = newlyMasked(sc, added)
+	if cfg.project.disk != nil {
+		p.added = newlyDecided(sc, cfg.project.Policy, p.base, p.named)
+	}
 	if p.hidden, p.stuck, err = hide(ctx, snap, sc, p.base, p.unclear); err != nil {
 		return nil, err
 	}
@@ -167,14 +169,24 @@ func hide(ctx context.Context, ev mask.Evaluator, sc *schema.Schema, base *polic
 	return out, stuck, nil
 }
 
-// newlyDecided lists the columns that only after has a final decision for.
-func newlyDecided(sc *schema.Schema, before, after *policy.Policy) []schema.ColumnRef {
+// newlyDecided lists the columns that only after has a final decision for,
+// excluding columns that named already asks about.
+func newlyDecided(sc *schema.Schema, before, after *policy.Policy, named []policy.Question) []schema.ColumnRef {
+	skip := map[schema.ColumnRef]bool{}
+	for _, q := range named {
+		for _, ref := range q.Refs {
+			skip[ref] = true
+		}
+	}
 	old, now := before.Decisions(sc), after.Decisions(sc)
 	final := func(d mask.Decision, ok bool) bool { return ok && d.Action != mask.Review }
 	var out []schema.ColumnRef
 	for _, name := range sc.TableNames() {
 		for i := range sc.Tables[name].Columns {
 			ref := schema.ColumnRef{Table: sc.Tables[name], Col: i}
+			if skip[ref] {
+				continue
+			}
 			was, had := old[ref]
 			if is, has := now[ref]; final(is, has) && !final(was, had) {
 				out = append(out, ref)
@@ -356,6 +368,7 @@ func decide(ctx context.Context, cfg settings, env Env) (p *proposal, asked bool
 		if pol, err = p.offerAdded(ctx, cfg, env, pol); err != nil {
 			return nil, false, err
 		}
+		p.decisions = pol.Decisions(p.sc)
 		return p, true, p.store(ctx, cfg, env, pol, rel)
 	}
 }

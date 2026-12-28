@@ -141,7 +141,13 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 			if err := cfg.saveProject(env); err != nil {
 				return err
 			}
-			env.UI.Print(append(p.news(env), ui.S(ui.Dim, "    Saved in "+cfg.project.name+"."))...)
+		}
+		if len(p.added) > 0 {
+			lines := p.news(env)
+			if !asked {
+				lines = append(lines, ui.S(ui.Dim, "    Saved in "+cfg.project.name+"."))
+			}
+			env.UI.Print(lines...)
 		}
 		cfg.decided, cfg.answered = true, asked
 		return runExport(ctx, cfg, env)

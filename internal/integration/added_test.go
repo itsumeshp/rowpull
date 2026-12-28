@@ -254,3 +254,40 @@ func TestManyAddedColumns(t *testing.T) {
 		t.Errorf("too long:\n%s", out.stderr)
 	}
 }
+
+func TestAddedColumnNamedBesideQuestion(t *testing.T) {
+	for _, command := range [][]string{{"orders:48213"}, {"init", "orders:48213"}} {
+		t.Run(command[0], func(t *testing.T) {
+			p, db := newShop(t)
+			mustExec(t, db, "ALTER TABLE orders ADD COLUMN loyalty_points INT NOT NULL DEFAULT 61, ADD COLUMN remark VARCHAR(100) NOT NULL DEFAULT 'ap.1991'")
+			want := []string{"1 new column is copied with its real values:", "orders.loyalty_points"}
+			if command[0] == "init" {
+				want = append(want, "SAVED", "1 decision added")
+			} else {
+				want = append(want, "DONE")
+			}
+			expect(t, p.quiet(answer(enter), command...), cli.ExitOK, want...)
+			check(t, p, "orders", map[string]mask.Action{"loyalty_points": mask.Keep, "remark": mask.Redact})
+		})
+	}
+}
+
+func TestInitAddedLinkAndReviewBack(t *testing.T) {
+	p, db := newShop(t)
+	p.put(strings.Replace(p.text(), `"login": "hash"`, `"login": `+shownKeep, 1))
+	mustExec(t, db, "ALTER TABLE orders ADD COLUMN login VARCHAR(100), ADD FOREIGN KEY (login) REFERENCES logins (login); UPDATE orders SET login = 'ap.1991'")
+	in := press(
+		step{text: "Hide it?", keys: enter},
+		step{text: reviewTitle, keys: "login" + space},
+		step{text: "Copy its real values?", keys: "y"},
+		step{text: "[x] login", keys: enter},
+		step{text: "Real values that look personal (2)", keys: enter},
+	)
+	expect(t, p.quiet(in, "init", "orders:48213"), cli.ExitOK, "SAVED", "1 decision added, 1 decision changed")
+	if d := p.file().Policy.Tables["logins"]["login"]; d.Action != mask.Keep || !d.Personal {
+		t.Errorf("logins.login = %+v", d)
+	}
+	if d := p.file().Policy.Tables["orders"]["login"]; d.Action != mask.Keep || !d.Personal {
+		t.Errorf("orders.login = %+v", d)
+	}
+}

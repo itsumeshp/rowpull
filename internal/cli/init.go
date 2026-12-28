@@ -57,6 +57,7 @@ func runSetup(ctx context.Context, cfg settings, env Env) error {
 			return err
 		}
 		cfg.showHeader(env)
+		initial := cfg.project.Policy.Clone()
 		older, err := offerHiding(ctx, cfg, env)
 		if err != nil {
 			return err
@@ -68,20 +69,26 @@ func runSetup(ctx context.Context, cfg settings, env Env) error {
 		}
 		saved := ""
 		if !asked { // Nothing to ask, so this is about changing a decision.
-			older += len(cfg.pol.Changed(p.sc, cfg.project.Policy)) // With a new column that looks personal.
 			env.UI.Print(p.news(env)...)
 			n, err := p.review(ctx, cfg, env)
 			if err != nil {
 				return err
 			}
-			saved = "   " + count(n+older, "decision") + " changed"
+			changed := countChanged(initial, cfg.project.Policy, p)
+			saved = "   " + count(changed, "decision") + " changed"
 			if len(p.added) > 0 {
-				saved = "   " + count(len(p.added), "decision") + " added, " + count(n+older, "decision") + " changed"
+				saved = "   " + count(len(p.added), "decision") + " added, " + count(changed, "decision") + " changed"
 			}
-			if cfg.project.database != "" || older > 0 || p.changed { // Nothing else was saved.
+			if n == 0 && (cfg.project.database != "" || older > 0 || p.changed) { // Nothing else was saved.
 				if err := cfg.saveProject(env); err != nil {
 					return err
 				}
+			}
+		} else if len(p.added) > 0 {
+			env.UI.Print(p.news(env)...)
+			saved = "   " + count(len(p.added), "decision") + " added"
+			if changed := len(initial.Changed(p.sc, cfg.project.Policy)); changed > 0 {
+				saved += ", " + count(changed, "decision") + " changed"
 			}
 		}
 		env.UI.Print(nil, ui.Line{{Style: ui.Good, Text: "  ✓ SAVED   "}, {Style: ui.Accent, Text: name}, {Text: saved}}, nil)
@@ -109,6 +116,19 @@ func runSetup(ctx context.Context, cfg settings, env Env) error {
 		return err
 	}
 	return reportSetup(cfg, env, g, added)
+}
+
+// countChanged returns the net number of existing decisions changed from initial, plus
+// any newly added decisions that were then changed in review.
+func countChanged(initial, current *policy.Policy, p *proposal) int {
+	changed := len(initial.Changed(p.sc, current))
+	now := current.Decisions(p.sc)
+	for _, ref := range p.added {
+		if now[ref] != p.decisions[ref] {
+			changed++
+		}
+	}
+	return changed
 }
 
 func (c settings) initCommand() string {
