@@ -368,7 +368,7 @@ var topics = []struct {
 		"iban, bic, swift, account no, account number, bank account, routing number, card, card number, license, licence, " +
 		"uan, upi id, username, user name, login, handle, external id"},
 	{"person", "first name, last name, middle name, mid name, full name, given name, family name, maiden name, surname, firstname, " +
-		"lastname, fullname, nickname, contact name, customer name, client name, recipient, recipient name, billing name, " +
+		"lastname, fullname, fname, lname, f name, l name, nickname, contact name, customer name, client name, recipient, recipient name, billing name, " +
 		"shipping name, cardholder, holder name, contact person, father name, mother name, spouse name, guardian name"},
 	{"address", "address, addr, street, line1, line2, line 1, line 2, address1, address2"},
 	{"text", "body, message, comment, comments, note, notes, remark, remarks, bio, biography, feedback, about"},

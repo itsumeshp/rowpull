@@ -121,3 +121,15 @@ func TestLandlinesAndAccountIDs(t *testing.T) {
 		t.Errorf("got %+v", p.Tables)
 	}
 }
+
+func TestShortNamesOfPeople(t *testing.T) {
+	for _, name := range []string{"fname", "lname", "f_name", "l_name", "customer_fname", "customerlname"} {
+		ref := only("orders", column(name, "varchar", 100))
+		if got := suggest(ref).Action; got != mask.PersonName {
+			t.Errorf("%s: got %s, want person_name", name, got)
+		}
+		if got := CareFor([]schema.ColumnRef{ref}, false); got != LikelyPersonal {
+			t.Errorf("%s starts ticked", name)
+		}
+	}
+}
