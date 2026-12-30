@@ -323,7 +323,7 @@ func decide(ctx context.Context, cfg settings, env Env) (p *proposal, asked bool
 		kinds = append(kinds, dates)
 	}
 	options = append(options,
-		ui.Option{Label: "Choose columns myself", About: "Opens a list. Ticked columns stay real. Personal data starts unticked."},
+		ui.Option{Label: "Choose columns myself", About: "Opens a list. Ticked columns stay real. Only app data starts ticked."},
 		ui.Option{Label: "Cancel", About: "Nothing is written."})
 	kinds = append(kinds, choose, cancel)
 	menu := ui.Menu{Question: "How do you want to continue?", Options: options, Page: func() []ui.Line { return append(header(cfg), page()...) },
@@ -670,7 +670,8 @@ func (p *proposal) choose(ctx context.Context, cfg settings, env Env) (*policy.P
 		breaks := slices.ContainsFunc(groups[q.Refs[0]], func(r schema.ColumnRef) bool {
 			return p.decisions[r].Masks() && !slices.Contains(q.Refs, r)
 		})
-		byCare[care] = append(byCare[care], tick{q: q, care: care, on: care != policy.LikelyPersonal && !breaks})
+		// An unknown name can be personal in any language, so it is never shown by default.
+		byCare[care] = append(byCare[care], tick{q: q, care: care, on: care == policy.AppData && !breaks})
 	}
 	ticks := slices.Concat(byCare[policy.AppData], byCare[policy.CheckFirst], byCare[policy.LikelyPersonal])
 	var items []ui.Item

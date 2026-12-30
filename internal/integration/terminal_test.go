@@ -570,6 +570,8 @@ func TestTerminalResize(t *testing.T) {
 		t.Errorf("the selected line is gone:\n%s", screen)
 	}
 	change(100, 30, "App data")
+	r.press("\t" + space)
+	r.waitFor("[x] Check these")
 	r.press(enter)
 	r.waitFor(isRight)
 	for _, size := range [][2]int{{44, 14}, {80, 24}} {
@@ -645,6 +647,8 @@ func TestTerminalHostileNames(t *testing.T) {
 	r.waitFor(question)
 	r.press(down + down + enter)
 	r.waitFor("Tick what may")
+	r.press(space)
+	r.waitFor("[x] Check these")
 	r.press(enter)
 	r.waitFor(isRight)
 	r.press("d")
