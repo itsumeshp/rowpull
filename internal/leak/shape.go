@@ -31,13 +31,18 @@ var kindNames = [kinds]string{"an email address", "a card number", "an IBAN", "a
 var (
 	mailLike = regexp.MustCompile(`[\pL\pN._%+\-]+@(?:[\pL\pN](?:[\pL\pN\-]*[\pL\pN])?\.)+\pL{2,}`)
 	upiLike  = regexp.MustCompile(`[A-Za-z0-9._\-]{2,}@([A-Za-z]+)`)
-	// The host of a repository, as in git@host.co:team/app.
-	repoPath  = regexp.MustCompile(`^:[\w.~\-]+/\w`)
-	panLike   = regexp.MustCompile(`(?i)\b[A-Z]{3}[ABCFGHJLPT][A-Z][0-9]{4}[A-Z]\b`)
+	// The path of a repository, as in deploy@host.co:team/app.git.
+	repoPath = regexp.MustCompile(`^:[\w.~/\-]{1,200}\.git\b`)
+	panLike  = regexp.MustCompile(`(?i)^[A-Z]{3}[ABCFGHJLPT][A-Z][0-9]{4}[A-Z]$`)
+	// A PAN is compared with the other codes of its length. A GST number has a PAN inside.
+	tenLong   = regexp.MustCompile(`\b[A-Za-z0-9]{10}\b`)
+	gstLike   = regexp.MustCompile(`(?i)\b[0-3][0-9][A-Z]{3}[ABCFGHJLPT][A-Z][0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]\b`)
 	ibanStart = regexp.MustCompile(`\b[A-Za-z]{2}[0-9]{2}`)
 	anyUUID   = regexp.MustCompile(`(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}`)
-	// Digits in groups, with one space or dash in between.
-	digitGroups = regexp.MustCompile(`[0-9]+(?:[ \-][0-9]+)*`)
+	// Digits in groups, with a dash or up to two spaces in between.
+	digitGroups = regexp.MustCompile(`[0-9]+(?:(?:-|  ?)[0-9]+)*`)
+	dottedCard  = regexp.MustCompile(`[0-9]{4}\.[0-9]{4}\.[0-9]{4}\.[0-9]{4}`)
+	yearGroup   = regexp.MustCompile(`^(?:19|20)[0-9]{2}$`)
 	dateNumber  = regexp.MustCompile(`^(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])`)
 	// With a plus and a country code, a number can be written in many ways.
 	plusPhone = regexp.MustCompile(`\+[1-9][0-9]{0,2}[ \-.]?(?:\(?[0-9]{1,5}\)?[ \-.]?){2,5}`)
@@ -52,7 +57,7 @@ var ibanLengths = map[string]int{"AD": 24, "AE": 23, "AL": 28, "AT": 20, "AZ": 2
 	"SK": 24, "SM": 27, "ST": 25, "SV": 28, "TL": 23, "TN": 24, "TR": 26, "UA": 29, "VA": 22, "VG": 24, "XK": 20}
 
 // fileEndings look like the end of a domain in names such as icon@2x.png.
-var fileEndings = strings.Fields("png jpg jpeg gif webp svg avif ico css js")
+var fileEndings = strings.Fields("png jpg jpeg gif webp svg avif ico css js tgz gz tar")
 
 // upiHandles are the banks and apps behind the @ of a UPI id. Without them every
 // mention of somebody would look like one.
@@ -114,71 +119,79 @@ func hasRoom(c schema.Column) bool {
 
 func shapeOf(c schema.Column, col int, rows []schema.Row) []ShapeKind {
 	s := scan{}
-	var sure, maybe, either [kinds]int // Numbers of rows.
-	filled := 0
+	var hits [][kinds]evidence
 	for _, row := range rows {
 		v := row[col]
 		if !v.Valid || v.Data == "" || c.Kind == schema.KindBinary && !printable(v.Data) {
 			continue
 		}
-		filled++
-		s.sure, s.maybe = [kinds]bool{}, [kinds]bool{}
+		s.hit = [kinds]evidence{}
 		s.text(v.Data, 0)
-		for k := range kinds {
-			if s.sure[k] {
-				sure[k]++
-			}
-			if s.maybe[k] {
-				maybe[k]++
-			}
-			if s.sure[k] || s.maybe[k] {
-				either[k]++
-			}
-		}
+		hits = append(hits, s.hit)
 	}
 	var out []ShapeKind
 	for k := range kinds {
-		rows, clear := sure[k], sure[k] > 0
-		switch {
-		case maybe[k] == 0:
-		case k == phoneKind: // A few long numbers among other values are no phone numbers.
-			if maybe[k]*2 > filled {
-				rows = either[k]
+		counts, stops := s.judge(k)
+		found := ShapeKind{Name: kindNames[k]}
+		for _, h := range hits {
+			if h[k]&counts != 0 {
+				found.Rows++
 			}
-		default:
-			switch likely, certain := s.judge(k); {
-			case certain:
-				rows, clear = either[k], true
-			case likely:
-				rows = either[k]
-			}
+			found.Clear = found.Clear || h[k]&stops != 0
 		}
-		if rows > 0 {
-			out = append(out, ShapeKind{Name: kindNames[k], Rows: rows, Clear: clear})
+		// A few long numbers among other values are no phone numbers.
+		if found.Rows > 0 && (k != phoneKind || found.Rows*2 > len(hits)) {
+			out = append(out, found)
 		}
 	}
 	return out
 }
 
+// evidence says why a value looks like a kind. It is a set of bits.
+type evidence uint8
+
+const (
+	sure    evidence = 1 << iota // The format alone says it.
+	guess                        // It could be, and the rest of the column does not matter.
+	written                      // In the usual groups, or a code. The check digit is right.
+	plain                        // Digits without spaces. The check digit is right.
+)
+
 // scan collects what the values of one column look like.
 type scan struct {
-	sure, maybe [kinds]bool // In the current value.
-	// The different plain numbers that could be of a kind, and whether the check digit is right.
-	tried [kinds]map[string]bool
+	hit [kinds]evidence // In the current value.
+	// The different numbers and codes that could be of a kind, and whether they are right.
+	written, plain [kinds]map[string]bool
 }
 
-// judge says what the plain numbers of a column are. One in ten has a correct check digit
-// by chance, so what counts is how many of the similar numbers have one.
-func (s *scan) judge(k kind) (likely, certain bool) {
-	right := 0
-	for _, ok := range s.tried[k] {
-		if ok {
-			right++
+// judge says which evidence counts, and which stops an export. One number in ten has a
+// correct check digit by chance, so it depends on how many of the similar ones have one.
+func (s *scan) judge(k kind) (counts, stops evidence) {
+	share := func(tried map[string]bool) (right, all int) {
+		for _, ok := range tried {
+			if ok {
+				right++
+			}
+		}
+		return right, len(tried)
+	}
+	counts, stops = sure|guess, sure
+	// Something that is written like a card is named in any case. But a random code
+	// of ten characters has the form of a PAN more than once in ten thousand.
+	if right, all := share(s.written[k]); k != panKind || right*100 > all {
+		counts |= written
+		if right*2 >= all {
+			stops |= written
 		}
 	}
-	half := right*2 >= len(s.tried[k])
-	// Phone numbers of many countries are as long as an Aadhaar number. So one alone is a guess.
-	return right*5 > len(s.tried[k]), half && (k != aadhaarKind || right > 1)
+	if right, all := share(s.plain[k]); right*5 > all {
+		counts |= plain
+		// Phone numbers of many countries are as long as an Aadhaar number. So one alone is a guess.
+		if right*2 >= all && (k != aadhaarKind || right > 1) {
+			stops |= plain
+		}
+	}
+	return counts, stops
 }
 
 // text looks at a text, or at every text and number inside of JSON.
@@ -187,7 +200,7 @@ func (s *scan) text(value string, depth int) {
 		dec := json.NewDecoder(strings.NewReader(t))
 		dec.UseNumber()
 		var root any
-		if dec.Decode(&root) == nil && !dec.More() {
+		if dec.Decode(&root) == nil && strings.TrimSpace(t[dec.InputOffset():]) == "" {
 			s.walk(root, depth+1)
 			return
 		}
@@ -221,8 +234,8 @@ func (s *scan) walk(v any, depth int) {
 func (s *scan) addresses(value string) {
 	for _, at := range mailLike.FindAllStringIndex(value, -1) {
 		m := value[at[0]:at[1]]
-		if !reserved(strings.ToLower(m[strings.LastIndex(m, "@")+1:])) && !login(value[:at[0]], value[at[1]:]) {
-			s.sure[emailKind] = true
+		if !reserved(strings.ToLower(m[strings.LastIndex(m, "@")+1:])) && !login(value, at[0], at[1]) {
+			s.hit[emailKind] |= sure
 		}
 	}
 	for _, at := range upiLike.FindAllStringSubmatchIndex(value, -1) {
@@ -231,25 +244,30 @@ func (s *scan) addresses(value string) {
 			continue // The domain of an email address goes on.
 		}
 		if slices.Contains(upiHandles, strings.ToLower(value[at[2]:at[3]])) {
-			s.sure[upiKind] = true
+			s.hit[upiKind] |= sure
 		}
 	}
 }
 
 // login recognises the user of a server, as in https://root@host.co and git@host.co:team/app.
-func login(before, after string) bool {
-	if repoPath.MatchString(after) {
+func login(s string, start, end int) bool {
+	if strings.HasPrefix(s[start:end], "git@") || repoPath.MatchString(s[end:min(len(s), end+250)]) {
 		return true
 	}
-	at := strings.LastIndex(before, "://")
-	return at >= 0 && !strings.ContainsAny(before[at+3:], "/?# \t\r\n")
+	// Goes back over a user and a password. A comma or a quote starts something new.
+	const longest = 200
+	at := start
+	for at > 0 && start-at < longest && (wordByte(s[at-1]) || strings.IndexByte(".~%+=!$&*:-", s[at-1]) >= 0) {
+		at--
+	}
+	return at > 1 && s[at-2:at] == "//" && at > 2 && s[at-3] == ':'
 }
 
 // reserved recognises domains that nobody can own, and names of files.
 func reserved(domain string) bool {
 	labels := strings.Split(domain, ".")
 	last := labels[len(labels)-1]
-	if slices.Contains([]string{"test", "example", "invalid", "localhost"}, last) || slices.Contains(fileEndings, last) {
+	if slices.Contains([]string{"test", "example", "invalid", "localhost", "local", "internal"}, last) || slices.Contains(fileEndings, last) {
 		return true
 	}
 	return labels[len(labels)-2] == "example" && slices.Contains([]string{"com", "net", "org"}, last)
@@ -259,16 +277,25 @@ func (s *scan) numbers(value string) {
 	// The patterns are slow, so they only run if there is something to find.
 	codes, longRun := glance(value)
 	if codes {
-		s.sure[panKind] = s.sure[panKind] || panLike.MatchString(value)
+		if gstLike.MatchString(value) {
+			s.hit[panKind] |= sure
+		}
+		for _, code := range tenLong.FindAllString(value, -1) {
+			if codes, _ := glance(code); codes || panLike.MatchString(code) {
+				s.check(panKind, written, code, panLike.MatchString(code))
+			}
+		}
 		for _, at := range ibanStart.FindAllStringIndex(value, -1) {
-			s.sure[ibanKind] = s.sure[ibanKind] || ibanAt(value[at[0]:])
+			if ibanAt(value[at[0]:]) {
+				s.hit[ibanKind] |= sure
+			}
 		}
 	}
 	if strings.Contains(value, "+") {
 		for _, at := range plusPhone.FindAllStringIndex(value, -1) {
 			end := at[0] + len(strings.TrimRight(value[at[0]:at[1]], " -."))
 			if n := len(onlyDigits(value[at[0]:end])); n >= 10 && n <= 15 && startsFree(value, at[0]) && endsFree(value, end) {
-				s.maybe[phoneKind] = true
+				s.hit[phoneKind] |= guess
 			}
 		}
 	}
@@ -277,6 +304,11 @@ func (s *scan) numbers(value string) {
 	}
 	if strings.Contains(value, "-") {
 		value = anyUUID.ReplaceAllString(value, "x")
+	}
+	for _, at := range dottedCard.FindAllStringIndex(value, -1) {
+		if digits := onlyDigits(value[at[0]:at[1]]); startsFree(value, at[0]) && endsFree(value, at[1]) && !monotone(digits) && cardNumber(digits) {
+			s.check(cardKind, written, digits, luhn(digits))
+		}
 	}
 	for _, at := range digitGroups.FindAllStringIndex(value, -1) {
 		groups := strings.FieldsFunc(value[at[0]:at[1]], func(r rune) bool { return r == ' ' || r == '-' })
@@ -289,7 +321,7 @@ func (s *scan) numbers(value string) {
 		}
 		s.grouped(groups)
 		for _, digits := range groups {
-			s.plain(digits)
+			s.unbroken(digits)
 		}
 	}
 }
@@ -313,38 +345,45 @@ func (s *scan) grouped(groups []string) {
 	for at := range groups {
 		for _, lengths := range [][]int{{4, 4, 4, 4}, {4, 6, 5}, {4, 6, 4}} {
 			if digits, ok := fits(at, lengths...); ok && cardNumber(digits) {
-				card = card || len(groups) == len(lengths)
-				if luhn(digits) {
-					s.sure[cardKind], card = true, true
-				}
+				right := luhn(digits)
+				s.check(cardKind, written, digits, right)
+				card = card || right || len(groups) == len(lengths)
 			}
 		}
 	}
 	for at := 0; at < len(groups) && !card; at++ {
-		if digits, ok := fits(at, 4, 4, 4); ok && digits[0] >= '2' && verhoeff(digits) {
-			s.sure[aadhaarKind] = true
+		digits, ok := fits(at, 4, 4, 4)
+		if !ok || digits[0] < '2' || yearGroup.MatchString(groups[at]) && yearGroup.MatchString(groups[at+1]) && yearGroup.MatchString(groups[at+2]) {
+			continue
+		}
+		// With one more group of four, it can be a part of a longer number.
+		longer := at+3 < len(groups) && len(groups[at+3]) == 4 || at > 0 && len(groups[at-1]) == 4 && !yearGroup.MatchString(groups[at-1])
+		if !longer {
+			s.check(aadhaarKind, written, digits, verhoeff(digits))
+		} else if verhoeff(digits) {
+			s.hit[aadhaarKind] |= guess
 		}
 	}
 }
 
-func (s *scan) plain(digits string) {
+func (s *scan) unbroken(digits string) {
 	if len(digits) < 10 || monotone(digits) || dateNumber.MatchString(digits) {
 		return // Such as 0000000000, which gets people past a form, or 2024050112.
 	}
 	if cardNumber(digits) {
-		s.check(cardKind, digits, luhn(digits))
+		s.check(cardKind, plain, digits, luhn(digits))
 	}
 	// With the country code of India, a mobile number is as long as an Aadhaar number.
 	if len(digits) == 12 && digits[0] >= '2' && !(digits[:2] == "91" && digits[2] >= '6') {
-		s.check(aadhaarKind, digits, verhoeff(digits))
+		s.check(aadhaarKind, plain, digits, verhoeff(digits))
 	}
 	if phoneNumber(digits) {
-		s.maybe[phoneKind] = true
+		s.hit[phoneKind] |= guess
 	}
 }
 
 // glance reports whether a letter stands before a digit, as in a PAN and an IBAN,
-// and whether there are 10 digits with nothing but single spaces and dashes in between.
+// and whether there are 10 digits with nothing but dots, dashes and up to two spaces in between.
 func glance(value string) (codes, longRun bool) {
 	digits := 0
 	for i := range len(value) {
@@ -353,19 +392,26 @@ func glance(value string) (codes, longRun bool) {
 			codes = codes || i > 0 && value[i-1] >= 'A' && !(value[i-1] > 'Z' && value[i-1] < 'a') && value[i-1] <= 'z'
 			digits++
 			longRun = longRun || digits >= 10
-		} else if b != ' ' && b != '-' || i > 0 && value[i-1] == b {
+		} else if b != ' ' && b != '-' && b != '.' || i > 1 && value[i-1] == b && value[i-2] == b {
 			digits = 0
 		}
 	}
 	return codes, longRun
 }
 
-func (s *scan) check(k kind, digits string, right bool) {
-	if s.tried[k] == nil {
-		s.tried[k] = map[string]bool{}
+// check remembers a number or code, and whether it is right.
+func (s *scan) check(k kind, how evidence, value string, right bool) {
+	tried := &s.plain[k]
+	if how == written {
+		tried = &s.written[k]
 	}
-	s.tried[k][digits] = right
-	s.maybe[k] = s.maybe[k] || right
+	if *tried == nil {
+		*tried = map[string]bool{}
+	}
+	(*tried)[value] = right
+	if right {
+		s.hit[k] |= how
+	}
 }
 
 func wordByte(b byte) bool {
@@ -408,15 +454,16 @@ func endsFree(s string, end int) bool {
 func cardNumber(d string) bool {
 	between := func(from, to string) bool { return d[:len(from)] >= from && d[:len(to)] <= to }
 	switch len(d) {
+	case 17, 18:
+		return between("62", "62")
 	case 19:
-		return d[0] == '4'
+		return d[0] == '4' || between("62", "62")
 	case 14:
 		return between("300", "305") || between("36", "36") || between("38", "39")
 	case 15:
 		return between("34", "34") || between("37", "37")
 	case 16:
-		return d[0] == '4' || between("51", "55") || between("2221", "2720") || between("6011", "6011") || between("64", "65") ||
-			between("60", "60") || between("81", "82") || between("508", "508") || between("3528", "3589")
+		return d[0] == '4' || between("50", "65") || between("67", "67") || between("2221", "2720") || between("81", "82") || between("3528", "3589")
 	}
 	return false
 }
@@ -477,7 +524,7 @@ func ibanAt(s string) bool {
 			code = append(code, b-'a'+'A')
 		case b >= '0' && b <= '9' || b >= 'A' && b <= 'Z':
 			code = append(code, b)
-		case b == ' ' && s[i-1] != ' ':
+		case (b == ' ' || b == '-') && !(s[i-1] == b && s[i-2] == b):
 		default:
 			return false
 		}

@@ -2,8 +2,10 @@ package leak
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/itsumeshp/rowpull/internal/mask"
 	"github.com/itsumeshp/rowpull/internal/schema"
@@ -56,7 +58,23 @@ func TestShapes(t *testing.T) {
 		{"varchar", "mysql://root@db.corp.co/x", nothing},
 		{"varchar", "https://corp.co/?to=ann@corp.co", mail},
 
+		{"varchar", "https://x.co,ann@corp.co", mail},
+		{"varchar", `"https://x.co","ann@corp.co"`, mail},
+		{"varchar", "https://x.co|ann@corp.co", mail},
+		{"varchar", "ann@corp.co:8080/x", mail},
+		{"varchar", "deploy@corp.co:team/app.git", nothing},
+		{"text", `{"a": 1}} ann@corp.co`, mail},
+		{"text", `["a"]] ann@corp.co`, mail},
+		{"varchar", "root@server.internal", nothing},
+		{"varchar", "root@server.local", nothing},
+		{"varchar", "app@1.0.0.tgz", nothing},
+
 		{"varchar", "4539 1488 0343 6467", card},
+		{"varchar", "4539  1488  0343  6467", card},
+		{"varchar", "4539.1488.0343.6467", card},
+		{"varchar", "1.4539.1488.0343.6467", nothing},
+		{"varchar", "6212 3456 7890 1232", card}, // UnionPay.
+		{"varchar", "6759649826438453", card},    // Maestro.
 		{"varchar", "4539-1488-0343-6467", card},
 		{"text", "paid with 4539148803436467.", card},
 		{"text", "12/2027 4539 1488 0343 6467", card},
@@ -82,12 +100,15 @@ func TestShapes(t *testing.T) {
 		{"varchar", "gb82 west 1234 5698 7654 32", iban},
 		{"varchar", "DE89370400440532013000", iban},
 		{"text", "to BE68 5390 0754 7034 PAID", iban},
+		{"varchar", "DE89-3704-0044-0532-0130-00", iban},
+		{"varchar", "DE89  3704  0044  0532  0130  00", iban},
 		{"varchar", "DE88370400440532013000", nothing},
 		{"varchar", "DE893704004405320130001", nothing},
 
 		{"varchar", "2341 2341 2346", aadhaar},
 		{"text", "12/2027 2341 2341 2346", aadhaar},
 		{"varchar", "9198 7654 3216", aadhaar},
+		{"varchar", "1234 2341 2341 2346", aadhaar + "?"}, // It can be a part of a longer number.
 		{"bigint", "234123412346", "1 an Aadhaar number?, " + phone},
 		{"varchar", "234123412347", phone}, // A wrong check digit, but long enough.
 		{"varchar", "550e8400-e29b-41d4-a716-234123412346", nothing},
@@ -95,6 +116,7 @@ func TestShapes(t *testing.T) {
 
 		{"varchar", "ABCPK1234F", pan},
 		{"varchar", "abcpk1234f", pan},
+		{"varchar", "27ABCPK1234F1Z5", pan}, // A GST number contains the PAN.
 		{"varchar", "ABCXK1234F", nothing},
 		{"varchar", "XABCPK1234F", nothing},
 		{"varchar", "ann.k@okaxis", upi},
@@ -128,7 +150,20 @@ func TestShapes(t *testing.T) {
 }
 
 func TestShapesOfAColumn(t *testing.T) {
-	var cards, codes []string
+	var cards, codes, times, vouchers, years, tokens []string
+	random := rand.New(rand.NewPCG(1, 2)) // The same in each run.
+	for range 5000 {
+		token := make([]byte, 10)
+		for i := range token {
+			token[i] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"[random.IntN(36)]
+		}
+		tokens = append(tokens, string(token))
+	}
+	for i := range 100 {
+		times = append(times, fmt.Sprintf("23%02d 15%02d 18%02d", i%60, i*7%60, i*11%60))
+		vouchers = append(vouchers, fmt.Sprintf("1234-%04d-%04d-%04d", 5000+i*37, i*91, i*53))
+		years = append(years, fmt.Sprintf("%d %d %d", 2000+i%30, 1960+i%60, 1970+i%50))
+	}
 	for i := range 50 {
 		cards = append(cards, fmt.Sprintf("45391488%08d", 3436400+i))
 		codes = append(codes, fmt.Sprintf("OR2024050100%05d", i))
@@ -145,11 +180,34 @@ func TestShapesOfAColumn(t *testing.T) {
 		"a written card is sure":    {append([]string{"4539 1488 0343 6467"}, cards[:9]...), "1 a card number"},
 		"reference numbers":         {cards, ""}, // One in ten is right by chance.
 		"reference codes":           {codes, ""},
+		"random codes":              {tokens, ""},
+		"years":                     {years, ""},
+		"a PAN among other codes":   {append([]string{"ABCPK1234F"}, tokens[:20]...), "1 a PAN?"},
 		"two Aadhaar numbers":       {[]string{"234123412346", "987654321096"}, "2 an Aadhaar number, 2 a phone number?"},
 		"the same one twice":        {[]string{"234123412346", "234123412346"}, "2 an Aadhaar number?, 2 a phone number?"},
 	} {
 		if got := describe(shapes(col("x", "text"), mask.Decision{Action: mask.Keep}, tt.values...)); got != tt.want {
 			t.Errorf("%s: got %q, want %q", name, got, tt.want)
+		}
+	}
+	// Some have a correct check digit by chance. That is no reason to stop an export.
+	for name, values := range map[string][]string{"times": times, "vouchers": vouchers} {
+		for _, s := range shapes(col("x", "text"), mask.Decision{Action: mask.Keep}, values...) {
+			if s.Clear() {
+				t.Errorf("%s stop the export: %s", name, describe([]Shape{s}))
+			}
+		}
+	}
+}
+
+// A mail log can have thousands of addresses in one value.
+func TestShapesOfALongValue(t *testing.T) {
+	for _, part := range []string{"a@b.co ", "a@b.co:", "a@b.co,", "https://a@b.co/", "1234 ", "2341-", "+1 2", "{", "DE89 ", "4539."} {
+		value := strings.Repeat(part, 256<<10/len(part))
+		start := time.Now()
+		shapes(col("x", "text"), mask.Decision{Action: mask.Keep}, value)
+		if took := time.Since(start); took > 5*time.Second { // It takes a fraction of a second, but some machines are slow.
+			t.Errorf("256 KB of %q took %s", part, took)
 		}
 	}
 }

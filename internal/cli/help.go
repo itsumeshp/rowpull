@@ -241,7 +241,8 @@ harmless, accept that for the column, and it is not looked at again:
 - An Aadhaar number without spaces also gives only a warning if it is the only one in
   the column. One phone number in ten has the same form.
 - A column with "allow_leftovers" gives a warning and does not stop the export.
-  Reserved addresses, such as those at example.com, do not count.
+  Reserved addresses, such as those at example.com or server.internal, do not count.
+- A GST number counts as a PAN, because it contains one.
 - It cannot recognise names of people, street addresses or passwords, and knows only
   common UPI handles. If more than half of the similar numbers in a column have a wrong
   check digit, the others give a warning, or count as chance if they are few.
