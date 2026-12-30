@@ -223,7 +223,7 @@ func TestTickedPersonalColumnGetsTheMark(t *testing.T) {
 	list := step{text: question, keys: down + enter}
 
 	p := newProjectDir(t, database)
-	out := p.quiet(tick("phone1", list), "stalls:1")
+	out := p.quiet(tick("phone1", list, step{text: "Tick", keys: "title" + space}, step{text: "[x] title", keys: esc}), "stalls:1")
 	expect(t, out, cli.ExitOK, "DONE")
 	columns := p.file().Policy.Tables["stalls"]
 	if columns["phone1"] != (mask.Decision{Action: mask.Keep, Personal: true}) || columns["title"] != (mask.Decision{Action: mask.Keep}) || !columns["contact"].Masks() {

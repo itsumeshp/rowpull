@@ -54,8 +54,8 @@ func (p *project) kept() string {
 func TestTicksAtTheStart(t *testing.T) {
 	p, open := newBooths(t)
 	out := p.run(press(open, step{text: tickTitle, keys: enter}, step{text: isRight, keys: enter}), seedHall)
-	const want = "booths.created_at booths.layout booths.name booths.theme_color halls.created_at halls.name halls.theme_color visitors.created_at"
-	expect(t, out, cli.ExitOK, "DONE", "2 of 2 ticked", "Real values (8)")
+	const want = "booths.layout booths.theme_color halls.theme_color"
+	expect(t, out, cli.ExitOK, "DONE", "2 of 2 ticked", "[ ] Check these", "Real values (3)")
 	if got := p.kept(); got != want {
 		t.Errorf("real: %s\nwant: %s", got, want)
 	}
@@ -72,16 +72,29 @@ func TestTicksAtTheStart(t *testing.T) {
 	}
 }
 
-func TestTickAllAppData(t *testing.T) {
+// No list of words knows every language and every short form.
+func TestUnknownNamesStartHidden(t *testing.T) {
+	database, _ := newDatabase(t, `CREATE TABLE fairs (id INT PRIMARY KEY, theme_color VARCHAR(20), vpa VARCHAR(80), nombre VARCHAR(80), sukunimi VARCHAR(80), extra JSON);
+		INSERT INTO fairs VALUES (1, 'red', 'asha@examplebank', 'Asha', 'Example', '{"a": 1}')`)
+	p := newProjectDir(t, database)
+	in := press(step{text: question, keys: down + down + enter}, step{text: tickTitle, keys: enter}, step{text: isRight, keys: enter})
+	expect(t, p.run(in, "fairs:1"), cli.ExitOK, "DONE", "Real values (1)")
+	if got := p.kept(); got != "fairs.theme_color" {
+		t.Errorf("real: %s", got)
+	}
+}
+
+func TestTickWholeGroups(t *testing.T) {
 	const checked = "booths.created_at booths.name halls.created_at halls.name visitors.created_at"
 	for name, tt := range map[string]struct {
 		list []step
 		want string
 	}{
-		"off":     {[]step{{text: tickTitle, keys: space + enter}}, checked},
-		"partial": {[]step{{text: tickTitle, keys: "layout" + space + enter}}, checked + " booths.theme_color halls.theme_color"},
+		"only the unknown": {[]step{{text: tickTitle, keys: space + "\t" + space + enter}}, checked},
+		"both":             {[]step{{text: tickTitle, keys: "\t" + space + enter}}, checked + " booths.layout booths.theme_color halls.theme_color"},
+		"partial":          {[]step{{text: tickTitle, keys: "layout" + space + enter}}, "booths.theme_color halls.theme_color"},
 		"partial, then all": {[]step{{text: tickTitle, keys: "layout" + space}, {text: "[ ] layout", keys: esc},
-			{text: "[-] App data", keys: "\x1b[H" + space + enter}}, checked + " booths.layout booths.theme_color halls.theme_color"},
+			{text: "[-] App data", keys: "\x1b[H" + space + enter}}, "booths.layout booths.theme_color halls.theme_color"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p, open := newBooths(t)
@@ -99,7 +112,7 @@ func TestTickAllAppData(t *testing.T) {
 func TestNothingTickedNeedsNoSecondScreen(t *testing.T) {
 	database, _ := newDatabase(t, "CREATE TABLE notes (id INT PRIMARY KEY, title VARCHAR(50)); INSERT INTO notes VALUES (1, 'x')")
 	p := newProjectDir(t, database)
-	out := p.run(press(step{text: question, keys: down + enter}, step{text: tickTitle, keys: "title" + space + enter}), "notes:1")
+	out := p.run(press(step{text: question, keys: down + enter}, step{text: tickTitle, keys: enter}), "notes:1")
 	expect(t, out, cli.ExitOK, "DONE")
 	if strings.Contains(out.stderr, isRight) || strings.Contains(out.stderr, "App data") || p.kept() != "" {
 		t.Errorf("real: %q\n%s", p.kept(), out.stderr)
@@ -178,10 +191,10 @@ func TestConfirmationThatDoesNotFit(t *testing.T) {
 	for _, dumb := range []bool{false, true} {
 		p := newProjectDir(t, database)
 		p.dumb = dumb
-		in := press(step{text: question, keys: down + enter}, step{text: tickTitle, keys: enter}, step{text: "more (d lists them)", keys: "d"},
+		in := press(step{text: question, keys: down + enter}, step{text: tickTitle, keys: space + enter}, step{text: "more (d lists them)", keys: "d"},
 			step{text: "1 to 20 of 61", keys: strings.Repeat(space, 3)}, step{text: "part_59_title", keys: esc}, step{text: isRight, keys: enter})
 		if dumb {
-			in = press(step{text: "Type a number", keys: "2\n"}, step{text: "Enter alone finishes", keys: "\n"}, step{text: "d for details, or q to go back", keys: "d\n"},
+			in = press(step{text: "Type a number", keys: "2\n"}, step{text: "Enter alone finishes", keys: "a\n"}, step{text: "[x] Check these", keys: "\n"}, step{text: "d for details, or q to go back", keys: "d\n"},
 				step{text: "d for details", keys: "\n"})
 		}
 		out := p.run(in, "init", "plans:1")
@@ -199,7 +212,7 @@ func TestTicksOnADumbTerminal(t *testing.T) {
 	const list, menu = "Enter alone finishes", "Type a number"
 	p, _ := newBooths(t)
 	p.dumb = true
-	in := press(step{text: menu, keys: "4\n"}, step{text: list, keys: "a\n"}, step{text: "[ ] App data", keys: "6\n"}, step{text: "Copy its real values?", keys: "y\n"},
+	in := press(step{text: menu, keys: "4\n"}, step{text: list, keys: "a b\n"}, step{text: "[ ] App data", keys: "6\n"}, step{text: "Copy its real values?", keys: "y\n"},
 		step{text: list, keys: "\n"}, step{text: menu, keys: "2\n"}, step{text: "[ ] App data", keys: "\n"}, step{text: menu, keys: "1\n"})
 	out := p.run(in, "init", seedHall)
 	t.Log(out.stderr)

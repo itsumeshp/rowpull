@@ -99,6 +99,7 @@ func addPart(parts []part, title string, refs []schema.ColumnRef) []part {
 // it returns nothing, there is nothing to confirm.
 func chooseTicks(ctx context.Context, env Env, title string, items []ui.Item, changes func([]ui.Item) []part) ([]ui.Item, error) {
 	list := ui.List{Title: title, Items: items, Why: map[string]string{
+		careTitles[policy.CheckFirst]:     "rowpull cannot tell whether these are personal. Space ticks or unticks all rows below this heading.",
 		careTitles[policy.LikelyPersonal]: "Personal data is ticked one by one, so that none is copied by accident. Space here only unticks all.",
 	}}
 	for {

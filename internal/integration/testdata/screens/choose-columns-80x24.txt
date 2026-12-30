@@ -2,21 +2,21 @@
 
   ❯ [x] App data         1 of 1 ticked
       [x] carrier        varchar in shipments
-    [x] Check these      23 of 23 ticked
-      [x] c_date         date in type_samples
-      [x] c_datetime     datetime in type_samples
-      [x] c_time         time in type_samples
-      [x] c_timestamp    timestamp in type_samples
-      [x] created_at     timestamp in users
-      [x] happened_at    datetime in order_events
-      [x] placed_at      datetime in orders
-      [x] event          varchar in order_events
-      [x] name           varchar in categories, products
-      [x] label          varchar in product_variants
-      [x] we`ird name    varchar in type_samples
-      [x] c_binary       binary in type_samples
-      [x] c_blob         longblob in type_samples
-      [x] c_char         char in type_samples
+    [ ] Check these      0 of 23 ticked
+      [ ] c_date         date in type_samples
+      [ ] c_datetime     datetime in type_samples
+      [ ] c_time         time in type_samples
+      [ ] c_timestamp    timestamp in type_samples
+      [ ] created_at     timestamp in users
+      [ ] happened_at    datetime in order_events
+      [ ] placed_at      datetime in orders
+      [ ] event          varchar in order_events
+      [ ] name           varchar in categories, products
+      [ ] label          varchar in product_variants
+      [ ] we`ird name    varchar in type_samples
+      [ ] c_binary       binary in type_samples
+      [ ] c_blob         longblob in type_samples
+      [ ] c_char         char in type_samples
 
   Space ticks or unticks all rows below this heading.
 
