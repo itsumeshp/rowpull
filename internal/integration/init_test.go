@@ -364,7 +364,8 @@ func TestChooseColumns(t *testing.T) {
 	// Back from the list, and then again. The phone needs a y.
 	in := press(openList, step{text: list, keys: esc}, step{text: question, keys: enter},
 		step{text: list, keys: "carrier" + space}, step{text: "[ ] carrier", keys: esc},
-		step{text: "[ ] App data", keys: "phone" + space}, step{text: "Copy its real values?", keys: "n"},
+		step{text: "[ ] App data", keys: "created_at" + space}, step{text: "[x] created_at", keys: esc},
+		step{text: "[-] Check these", keys: "phone" + space}, step{text: "Copy its real values?", keys: "n"},
 		step{text: "[ ] phone", keys: enter}, step{text: isRight, keys: enter})
 	expect(t, p.run(in, "orders:48213"), cli.ExitOK, "DONE")
 	tables := p.file().Policy.Tables

@@ -153,7 +153,7 @@ Only to look for a new version. On a terminal it asks github.com at most once a 
 - **Hide everything unclear.** Ids, links, numbers, yes/no columns and fixed lists stay real, unless their name looks personal. Dates move by up to 180 days, all by the same distance, so their order stays right. Birth dates become empty or `2000-01-01`.
 - **Hide personal data, keep app settings.** Also keeps short text such as `event_type` or `theme_color`, so the copy works better in your app. Press `d` to see the list first.
 - **The same with real dates.** Birth dates stay hidden.
-- **Choose columns myself.** A list with ticks. A tick means the real value is copied. Everything that does not look personal starts ticked, so read it. Space on a heading changes the whole group, Tab jumps to the next group, and typing searches by column or table. You see every real column before anything is saved.
+- **Choose columns myself.** A list with ticks. A tick means the real value is copied. Only app data, such as `theme_color`, starts ticked. A column that rowpull does not know starts hidden, because its name can be personal in any language. Space on a heading changes the whole group, Tab jumps to the next group, and typing searches by column or table. You see every real column before anything is saved.
 </details>
 
 <details>
