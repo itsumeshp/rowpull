@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -84,6 +87,40 @@ func TestLookup(t *testing.T) {
 	} {
 		if got := lookup(seed.Seed{Table: "orders", Raw: tt.raw}, tt.table, tt.by); got != tt.want {
 			t.Errorf("%s gives %s, want %s", tt.name, got, tt.want)
+		}
+	}
+}
+
+// The line must work for git itself, also when the project is a folder of the repository.
+func TestIgnoreLine(t *testing.T) {
+	git := func(dir string, args ...string) error {
+		return exec.Command("git", append([]string{"-C", dir}, args...)...).Run()
+	}
+	for _, tt := range []struct{ folder, file, want string }{
+		{"", "orders-48213.sql", "/orders-*.sql"},
+		{"app", "orders-48213.sql", "/app/orders-*.sql"},
+		{"my-app", "orders-48213.sql", "/my-app/orders-*.sql"},
+		{"my-app/sub-folder", "orders-48213.sql", "/my-app/sub-folder/orders-*.sql"},
+		{"app [old]", "orders-48213.sql", `/app \[old]/orders-*.sql`},
+	} {
+		root := t.TempDir()
+		if err := git(root, "init", "-q"); err != nil {
+			t.Skip("git is not installed")
+		}
+		dir := filepath.Join(root, filepath.FromSlash(tt.folder))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, tt.file)
+		got := ignoreLine(Env{Dir: dir}, path)
+		if got != tt.want {
+			t.Errorf("%s in %q: got %s, want %s", tt.file, tt.folder, got, tt.want)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(got+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := git(root, "check-ignore", "-q", "--", path); err != nil {
+			t.Errorf("%s in %q: git does not ignore it with %s", tt.file, tt.folder, got)
 		}
 	}
 }

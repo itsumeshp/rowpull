@@ -442,6 +442,9 @@ func fileName(s seed.Seed, table *schema.Table, decisions mask.Decisions) string
 	return strings.Trim(clean[:min(len(clean), longest)]+fmt.Sprintf("-%x", sum[:4]), "-") + ".sql"
 }
 
+// ignoreEscaper protects what .gitignore reads as a pattern.
+var ignoreEscaper = strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`)
+
 // ignoreLine returns the line for .gitignore if git would pick the file up.
 func ignoreLine(env Env, path string) string {
 	root, ok := config.RepoRoot(env.Dir)
@@ -453,8 +456,10 @@ func ignoreLine(env Env, path string) string {
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		return "" // It is ignored, or git cannot tell.
 	}
-	table, _, _ := strings.Cut(shorten(root, path), "-")
-	return "/" + filepath.ToSlash(table) + "-*.sql"
+	// Only the name of the file is cut. A folder can have a dash as well.
+	folder, name := filepath.Split(shorten(root, path))
+	table, _, _ := strings.Cut(name, "-")
+	return "/" + ignoreEscaper.Replace(filepath.ToSlash(folder)) + table + "-*.sql"
 }
 
 // loadLocal writes the slice into the local database, without a terminal.

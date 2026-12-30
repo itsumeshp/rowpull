@@ -87,3 +87,49 @@ func TestEmailIDAsKey(t *testing.T) {
 		t.Errorf("suggestions must be consistent: %v", problems)
 	}
 }
+
+// These names were unknown, so a number was copied with its real values without a question.
+func TestLandlinesAndAccountIDs(t *testing.T) {
+	for name, want := range map[string]mask.Action{
+		"landline": mask.Phone, "landline_no": mask.Phone, "landlineno": mask.Phone, "home_landline": mask.Phone, "landline2": mask.Phone,
+		"mob": mask.Phone, "mob_no": mask.Phone, "mobno": mask.Phone, "mob1": mask.Phone,
+		"uan": mask.Hash, "uan_no": mask.Hash, "uanno": mask.Hash, "upi_id": mask.Hash, "upiid": mask.Hash,
+	} {
+		if got := suggest(only("orders", column(name, "bigint", 0))).Action; got != mask.Hash {
+			t.Errorf("%s bigint: got %s, want hash", name, got)
+		}
+		text := only("orders", column(name, "varchar", 40))
+		if got := suggest(text).Action; got != want {
+			t.Errorf("%s varchar: got %s, want %s", name, got, want)
+		}
+		if got := CareFor([]schema.ColumnRef{text}, false); got != LikelyPersonal {
+			t.Errorf("%s varchar starts ticked", name)
+		}
+	}
+	// Names that only contain such a word, and the number of a row in a table of voters.
+	for _, name := range []string{"quantity", "mobility", "mobs_killed", "upi_amount", "voter_id"} {
+		if got := suggest(only("orders", column(name, "bigint", 0))).Action; got != mask.Keep {
+			t.Errorf("%s bigint: got %s, want keep", name, got)
+		}
+	}
+	// A mob_id that refers to a row is the number of the row.
+	mobs, spawns := newTable("mobs", column("id", "bigint", 0)), keyed("spawns", column("mob_id", "bigint", 0))
+	s := newSchema([]*schema.Relation{relate(spawns, 1, mobs, 0)}, mobs, spawns)
+	p := New()
+	Merge(s, p)
+	if p.Tables["spawns"]["mob_id"] != keep || p.Tables["mobs"]["id"] != keep {
+		t.Errorf("got %+v", p.Tables)
+	}
+}
+
+func TestShortNamesOfPeople(t *testing.T) {
+	for _, name := range []string{"fname", "lname", "f_name", "l_name", "customer_fname", "customerlname"} {
+		ref := only("orders", column(name, "varchar", 100))
+		if got := suggest(ref).Action; got != mask.PersonName {
+			t.Errorf("%s: got %s, want person_name", name, got)
+		}
+		if got := CareFor([]schema.ColumnRef{ref}, false); got != LikelyPersonal {
+			t.Errorf("%s starts ticked", name)
+		}
+	}
+}

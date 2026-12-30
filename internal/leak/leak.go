@@ -158,9 +158,9 @@ func nameParts(t *schema.Table, decisions mask.Decisions) (first, last int, ok b
 			continue
 		}
 		switch strings.Join(schema.Words(c.Name), "") {
-		case "firstname", "givenname", "forename":
+		case "firstname", "fname", "givenname", "forename":
 			first = i
-		case "lastname", "familyname", "surname":
+		case "lastname", "lname", "familyname", "surname":
 			last = i
 		}
 	}

@@ -172,3 +172,21 @@ func BenchmarkCheck(b *testing.B) {
 		Check(res, res, d)
 	}
 }
+
+// Each part alone is too common to look for, so the pair must be known by its short names too.
+func TestShortNameParts(t *testing.T) {
+	for _, names := range [][2]string{{"fname", "lname"}, {"f_name", "l_name"}} {
+		people := &schema.Table{Name: "people", Columns: []schema.Column{col(names[0], "varchar"), col(names[1], "varchar")}}
+		logs := &schema.Table{Name: "logs", Columns: []schema.Column{col("note", "varchar")}}
+		res := func(first, last string) *slice.Result {
+			return &slice.Result{Tables: []slice.TableRows{
+				{Table: people, Rows: []schema.Row{{schema.Text(first), schema.Text(last)}}},
+				{Table: logs, Rows: []schema.Row{{schema.Text("Call Ann Smith, please")}}}}}
+		}
+		r := Check(res("Ann", "Smith"), res("Bopa", "Kiro"), mask.Decisions{
+			{Table: people, Col: 0}: {Action: mask.PersonName}, {Table: people, Col: 1}: {Action: mask.PersonName}, {Table: logs, Col: 0}: {Action: mask.Keep}})
+		if len(r.Blocking()) != 1 {
+			t.Errorf("%v: got %v, want the note", names, r.Findings)
+		}
+	}
+}
