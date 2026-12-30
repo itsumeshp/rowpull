@@ -244,6 +244,14 @@ Before it writes, rowpull searches the copy for values that it hid somewhere els
 </details>
 
 <details>
+<summary><b>It says a visible column holds personal data. What now?</b></summary>
+
+Names of columns can mislead, so rowpull also looks at the values that it is about to copy. An email address, card number, IBAN, Aadhaar number, PAN or UPI id in a visible column stops the export, also in scripts and CI. Hide the column, or choose to leave it readable. That is saved as `{"action": "keep", "personal": true}`, and nobody is asked again.
+
+A number that is only as long as a phone number gives a warning, because an order number can look the same. So does a single Aadhaar number without spaces. Names of people and street addresses cannot be recognised this way, so still read the list of columns.
+</details>
+
+<details>
 <summary><b>Can I use it in CI or in a script?</b></summary>
 
 Yes. Without a terminal it never asks. It fails if a column is undecided or the database is not the expected one. `rowpull policy check` fails when your schema has a column without a decision.

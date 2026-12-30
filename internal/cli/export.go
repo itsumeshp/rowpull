@@ -193,13 +193,15 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 		}
 	}
 	warnEncrypted(res, sc, pol, v)
+	var shown []schema.ColumnRef
 	if pol != nil {
 		inSlice := func(refs []schema.ColumnRef) []schema.ColumnRef {
 			return slices.DeleteFunc(refs, func(r schema.ColumnRef) bool {
 				return !slices.ContainsFunc(res.Tables, func(t slice.TableRows) bool { return t.Table == r.Table })
 			})
 		}
-		warnOld(inSlice(pol.MovedBirths(sc)), inSlice(pol.ShownPersonal(sc)), cfg, v)
+		shown = inSlice(pol.ShownPersonal(sc))
+		warnOld(inSlice(pol.MovedBirths(sc)), shown, cfg, v)
 	}
 	if len(open) > 0 {
 		v.flush() // Also what stops here was looked at.
@@ -210,12 +212,12 @@ func runExport(ctx context.Context, cfg settings, env Env) error {
 		if res, err = plan.Apply(ctx, snap, cfg.masker, res); err != nil {
 			return fmt.Errorf("nothing was exported: %w", err)
 		}
-		err := checkLeftovers(original, res, decisions, cfg.dryRun, detail, stdout, v)
+		err := checkLeftovers(original, res, decisions, shown, cfg.dryRun, detail, stdout, v)
 		var left *leftoverError
 		if errors.As(err, &left) && cfg.usesProject() && env.UI != nil && !cfg.dryRun {
 			closeSource()
 			working()
-			if err := settleLeftovers(ctx, cfg, env, sc, left.findings); err != nil {
+			if err := settleLeftovers(ctx, cfg, env, sc, left); err != nil {
 				return err
 			}
 			return runExport(ctx, cfg, env)

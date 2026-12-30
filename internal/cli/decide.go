@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/itsumeshp/rowpull/internal/leak"
 	"github.com/itsumeshp/rowpull/internal/mask"
 	"github.com/itsumeshp/rowpull/internal/policy"
 	"github.com/itsumeshp/rowpull/internal/relations"
@@ -740,30 +739,61 @@ func tablesOf(q policy.Question, all bool) string {
 	return strings.Join(names, ", ")
 }
 
-// settleLeftovers asks what to do with visible columns that hold hidden values,
-// and stores the answer.
-func settleLeftovers(ctx context.Context, cfg settings, env Env, sc *schema.Schema, findings []leak.Finding) error {
-	lines := []ui.Line{nil, {{Style: ui.Warn, Text: "  ! CHECK THIS   "}, {Text: "A hidden value can still be read in another column."}}, nil}
+// settleLeftovers asks what to do with visible columns that hold hidden values or
+// personal data, and stores the answer.
+func settleLeftovers(ctx context.Context, cfg settings, env Env, sc *schema.Schema, left *leftoverError) error {
+	type item struct {
+		column   schema.ColumnRef
+		texts    []string
+		kept     bool
+		leftover bool // It holds hidden values.
+		personal bool // Its values are personal by their format.
+	}
+	var found []item
+	for _, f := range left.findings {
+		found = append(found, item{column: f.Column, kept: f.Action == mask.Keep, leftover: true,
+			texts: []string{fmt.Sprintf("%s shows a value of %s in %s", f.Column, strings.Join(f.Sources, ", "), count(f.Rows, "row"))}})
+	}
+	for _, s := range left.shapes {
+		at := slices.IndexFunc(found, func(f item) bool { return f.column == s.Column })
+		if at < 0 {
+			at = len(found)
+			found = append(found, item{column: s.Column, kept: true})
+		}
+		found[at].personal = true
+		found[at].texts = append(found[at].texts, fmt.Sprintf("%s holds %s", s.Column, shapeKinds(s)))
+	}
+	lines := []ui.Line{nil, {{Style: ui.Warn, Text: "  ! CHECK THIS   "}, {Text: left.title()}}, nil}
 	columns, rows := env.UI.Size()
-	most := max(3, rows-16)
+	room := max(3, rows-16)
+	seen := 0 // The columns that are on the screen.
 	groups := sc.Groups()
 	pol := cfg.project.Policy
 	hidden := pol.Clone()
 	canHide := true
-	for i, f := range findings {
-		if i < most {
-			lines = append(lines, ui.L(ui.Cut(fmt.Sprintf("    %s shows a value of %s in %s", f.Column, strings.Join(f.Sources, ", "), count(f.Rows, "row")), columns-2)))
+	fits := true
+	for i, f := range found {
+		var text []ui.Line
+		for _, t := range f.texts {
+			for _, part := range ui.Wrap(t, columns-6) {
+				text = append(text, ui.L("    "+part))
+			}
 		}
-		refs := []schema.ColumnRef{f.Column}
-		if g := groups[f.Column]; g != nil {
+		if fits = fits && len(text) <= room || i == 0; fits {
+			lines = append(lines, text...)
+			room -= len(text)
+			seen++
+		}
+		refs := []schema.ColumnRef{f.column}
+		if g := groups[f.column]; g != nil {
 			refs = g
 		}
-		if f.Action != mask.Keep || len(hidden.AnswerMask(sc, policy.Question{Column: f.Column.Column().Name, Refs: refs})) > 0 {
+		if !f.kept || len(hidden.AnswerMask(sc, policy.Question{Column: f.column.Column().Name, Refs: refs})) > 0 {
 			canHide = false
 		}
 	}
-	if more := len(findings) - most; more > 0 {
-		lines = append(lines, ui.S(ui.Dim, fmt.Sprintf("    + %d more", more)))
+	if more := len(found) - seen; more > 0 {
+		lines = append(lines, ui.S(ui.Dim, fmt.Sprintf("    + %d more. If you leave these readable, you are asked about the others next.", more)))
 	}
 	if canHide {
 		problems, err := worse(ctx, oneOff{cfg.dsn}, sc, pol, hidden)
@@ -775,7 +805,7 @@ func settleLeftovers(ctx context.Context, cfg settings, env Env, sc *schema.Sche
 	lines = append(lines, nil)
 	env.UI.Print(lines...)
 	it := "this column"
-	if len(findings) > 1 {
+	if len(found) > 1 {
 		it = "these columns"
 	}
 	var options []ui.Option
@@ -784,7 +814,7 @@ func settleLeftovers(ctx context.Context, cfg settings, env Env, sc *schema.Sche
 	} else {
 		options = append(options, ui.Option{Label: "Cancel", About: "rowpull has no mask that fits. Change the column in rowpull.json, or allow it."})
 	}
-	canAllow := !slices.ContainsFunc(findings, func(f leak.Finding) bool { return f.Action != mask.Keep })
+	canAllow := !slices.ContainsFunc(found, func(f item) bool { return !f.kept })
 	if canAllow {
 		options = append(options, ui.Option{Label: "Leave it readable", About: "The real values go into the copy. Choose this only if they are harmless."})
 	}
@@ -803,9 +833,10 @@ func settleLeftovers(ctx context.Context, cfg settings, env Env, sc *schema.Sche
 		cfg.project.Policy = hidden
 	default:
 		allowed := pol.Clone()
-		for _, f := range findings {
-			d, _ := pol.Decision(f.Column.Table.Name, f.Column.Column().Name)
-			allowed.Set([]schema.ColumnRef{f.Column}, mask.Decision{Action: mask.Keep, AllowLeftovers: true, Personal: d.Personal})
+		for _, f := range found[:seen] { // Nobody can accept what is not on the screen.
+			d, _ := pol.Decision(f.column.Table.Name, f.column.Column().Name)
+			allowed.Set([]schema.ColumnRef{f.column}, mask.Decision{Action: mask.Keep,
+				AllowLeftovers: d.AllowLeftovers || f.leftover, Personal: d.Personal || f.personal})
 		}
 		cfg.project.Policy = allowed
 	}
