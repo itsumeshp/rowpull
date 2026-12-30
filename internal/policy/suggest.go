@@ -362,11 +362,11 @@ var topics = []struct {
 	{"identifier", "mac address, mac, device id, imei, user agent"},
 	{"secret", "password, passwd, pwd, passcode, secret, token, api key, private key, access key, otp, pin, cvv, cvc, " +
 		"session, cookie, signature, salt, hash, recovery code, recovery codes, credential, credentials, auth"},
-	{"phone", "phone, telephone, tel, mobile, cell, cellphone, msisdn, whatsapp, fax, contact no, contact number"},
+	{"phone", "phone, telephone, tel, landline, mobile, mob, cell, cellphone, msisdn, whatsapp, fax, contact no, contact number"},
 	{"birth", "dob, birth, birthday, birthdate, born, dateofbirth, nacimiento, nascimento, naissance, nascita, geburtsdatum, geburtstag, geboortedatum"},
 	{"identifier", "ssn, social security, passport, national id, aadhaar, aadhar, pan, tax id, tin, vat id, vat number, vat no, gstin, gst number, gst no, " +
 		"iban, bic, swift, account no, account number, bank account, routing number, card, card number, license, licence, " +
-		"username, user name, login, handle, external id"},
+		"uan, upi id, username, user name, login, handle, external id"},
 	{"person", "first name, last name, middle name, mid name, full name, given name, family name, maiden name, surname, firstname, " +
 		"lastname, fullname, nickname, contact name, customer name, client name, recipient, recipient name, billing name, " +
 		"shipping name, cardholder, holder name, contact person, father name, mother name, spouse name, guardian name"},

@@ -34,7 +34,7 @@ func TestShownPersonal(t *testing.T) {
 	big := func(name string) schema.Column { return column(name, "bigint", 0) }
 	personal := []schema.Column{big("phone1"), big("mobileno"), text("email"), text("api_token"), text("last_ip"), column("dob", "date", 0),
 		text("first_name"), text("street"), big("vat_no"), text("email_id"),
-		big("contact"), big("emergencycontact"), column("salary1", "decimal", 0)}
+		big("contact"), big("emergencycontact"), column("salary1", "decimal", 0), big("landline"), text("mob"), big("uan"), text("upi_id")}
 	harmless := []schema.Column{flag, generated, kind, big("address_id"), column("address_uuid", "varchar", 36), big("phone_count"), column("index_no", "int", 0),
 		big("total"), text("notes"), text("uuid"), column("salary", "decimal", 0), text("city"), text("contact"), big("code1"), big("contact_id"), column("email_verified_at", "datetime", 0)}
 	s := newSchema(nil, keyed("orders", append(personal, harmless...)...))

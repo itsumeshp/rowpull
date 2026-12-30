@@ -212,7 +212,7 @@ Every column has a decision, and an undecided one (`review`) blocks the export:
 
 Was the file made with version 0.2.1 or older? Then birth dates may still be only moved. rowpull warns about it, and `rowpull init orders:48213` offers to hide them.
 
-Was it made with version 0.3.0 or older? Then columns such as `phone1` or `mobileno` may still be copied as they are. rowpull warns about these too, and `rowpull init orders:48213` offers to hide them. If you want the real values, your answer is saved as `{"action": "keep", "personal": true}`, and the warning stops.
+Was it made with version 0.3.0 or older? Then columns such as `phone1` or `mobileno` may still be copied as they are. rowpull warns about these too, and `rowpull init orders:48213` offers to hide them. If you want the real values, your answer is saved as `{"action": "keep", "personal": true}`, and the warning stops. The same goes for `landline`, `mob`, `uan` and `upi_id` in files made with version 0.4.0 or older.
 </details>
 
 <details>
