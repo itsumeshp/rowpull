@@ -197,7 +197,8 @@ Decisions:
   versions kept some of them without a question. If the real values are wanted, say so:
     "phone1": {"action": "keep", "personal": true}
   rowpull writes this when you tick such a column, or answer no when 'rowpull init' offers
-  to hide it. It can stand next to "allow_leftovers", and new columns never inherit it.
+  to hide it. It also accepts personal values that the value check has found, see
+  'rowpull help safety'. It can stand next to "allow_leftovers", and new columns never inherit it.
 
   "columns" is optional. It holds rules: one decision for a column name in every
   table that is listed under "tables".
@@ -229,7 +230,23 @@ match is harmless, accept it for this one column, in "tables" only:
   --verbose an export prints how many there were, --dry-run prints them for each column.
 - It misses other spellings, parts of a value, and base64 or URL encoded text.
   It does not replace your review.
-It runs on your machine and sends nothing. It is off with --unsafe-no-mask.
+
+Value check: rowpull also looks at the values of all kept columns, whatever their
+names are. An email address, card number, IBAN, Aadhaar number, PAN or UPI id stops the
+export, and --dry-run fails as well. Mask the column. If the real values are wanted or
+harmless, accept that for the column, and it is not looked at again:
+  "support_mail": {"action": "keep", "personal": true}
+- Numbers that are only as long as a phone number give a warning, because an order
+  number can look the same. The same entry stops it.
+- An Aadhaar number without spaces also gives only a warning if it is the only one in
+  the column. One phone number in ten has the same form.
+- A column with "allow_leftovers" gives a warning and does not stop the export.
+  Reserved addresses, such as those at example.com, do not count.
+- It cannot recognise names of people, street addresses or passwords, and knows only
+  common UPI handles. If more than half of the similar numbers in a column have a wrong
+  check digit, the others give a warning, or count as chance if they are few.
+
+Both checks run on your machine and send nothing. They are off with --unsafe-no-mask.
 
 A warning is printed for values that Laravel has encrypted. The application
 fails when it decrypts a masked one, so use null.
